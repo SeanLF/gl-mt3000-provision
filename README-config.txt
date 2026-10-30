@@ -24,7 +24,7 @@ SQM/CAKE (managed by setup-link script):
   from the last apply/off at this place and offered as the interactive
   default; without a tty arrive assumes ethernet (an ADSL profile must not
   follow you to a hotel).
-  Why: this DOCSIS 3.1 line (cable modem, PIE AQM on the modem's
+  Why: this DOCSIS 3.1 line (the modem, PIE AQM on the modem's
   upstream) bloats a moderate +25-47 ms unshaped and delivers ~100-105 Mbps,
   so the old ">100 = unshaped" rule chose wrong here; a clean fibre line
   still goes unshaped. Measured on the router, 18 pings to 1.1.1.1 during a
@@ -38,6 +38,9 @@ SQM/CAKE (managed by setup-link script):
   setup-link timezone [zone]             -- IANA zone -> POSIX with DST rules
 
   Current (home, 100/100 plan, ethernet WAN into a DOCSIS cable gateway):
+    setup-link off  (since 2026-10-01). The line rarely saturates (avg ~1 Mbps
+    over 11 h), and CAKE's 8 Mbps tax shows on every big download while its
+    latency win only shows when the line is full. Re-shape with:
     setup-link apply 100 100 docsis  -- CAKE 92/92 Mbit, overhead 18, MTU 1500
     Use the plan rate, not one speedtest: measured 99/85 on 2026-09-10 but
     upload varies with the server. Not 'dsl': DOCSIS has no ATM cells.
@@ -235,6 +238,37 @@ kernel 5.4.211 and MTK SDK in all three. What touches this setup:
     iwinfo rax0 info | grep Tx-Power; iwinfo rax0 txpowerlist | tail -1
     iwinfo rax0 assoclist            (router side)
     sudo wdutil info | grep -E "RSSI|Noise|Tx Rate"   (Mac side)
+
+LINE-LOG (dropout evidence for the ISP, since 2026-10-01)
+---------------------------------------------------------
+/etc/line-log/events.log on flash, kept across sysupgrade. Sources:
+  wan ifup/ifdown    /etc/hotplug.d/iface/90-line-log
+  modem-log/-boot    cron */5: 'line-log modem' logs in to the bridge-mode
+                     modem (192.168.100.1, 'user' account), copies new event
+                     log entries (modem UTC time kept verbatim) and notes a
+                     changed boot time and firmware version (ISP-pushed;
+                     modem-firmware lines). The modem wipes its log on reboot,
+                     so polling is the only way to keep what led up to one.
+  internet-*         cron every minute: 'line-log probe' pings 1.1.1.1/8.8.8.8/
+                     9.9.9.9 via eth0 while link and lease are up. After 3 misses
+                     it logs whether the gateway and modem answer, runs
+                     'ifup wan' once, and logs whether that brought it back
+                     (yes = ISP wanted a fresh lease; no = modem/plant).
+  loss               same probe, first ~42 s of each minute: 22 pings every
+                     2 s to the ISP gateway (first hop past the modem),
+                     1.1.1.1 and 8.8.8.8 in parallel; a line only when any
+                     are lost, e.g. "203.0.113.1 (isp-gw) 0/22, 1.1.1.1
+                     4/22, ...". Catches on-and-off loss the 3-miss rule
+                     can't. Lost at the gateway too = cable segment.
+  note               hand-added context (deliberate reboots, reconstructions)
+Read it: ssh root@192.168.8.1 cat /etc/line-log/events.log
+Password: provision.sh writes MODEM_PASS to /etc/line-log/modem.pass (0600);
+never in this repo. One rejected login (not a timeout) creates /etc/line-log/login-failed and
+polling stops (the modem counts failures toward a lockout) until provision.sh
+runs again with the right MODEM_PASS.
+Hashing: PBKDF2 via GL's lua-eco (eco.hash.hmac/sha256) under lua5.4;
+openssl 1.1.1q has no 'kdf'. 'line-log selftest' runs the RFC 7914 vector
+and provision.sh flags a firmware that drops eco.
 
 FIRMWARE UPGRADE CHECKLIST
 ---------------------------------------------------------

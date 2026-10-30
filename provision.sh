@@ -52,7 +52,16 @@ kmwan.modem_1_1_2.disabled=1
 kmwan.modem_1_1_2_6.disabled=1
 kmwan.global.sensitivity=10000
 firewall.@defaults[0].tcp_ecn=2
+gl_timer.reboot.enable=0
+system.@system[0].log_size=1024
 "
+# system note:
+#   logread is a RAM ring buffer, 64 KiB by default. A TP-Link AP on the LAN
+#   renews DHCP every 34 s (firmware bug, ignores lease time), which rolled the
+#   buffer over in ~1-2 h and lost outage evidence (found 2026-10-30).
+# gl_timer note:
+#   the UI's scheduled reboot was on at 03:00 daily (found 2026-10-25). Each
+#   one cost 6-10 min of WAN while the ISP DHCP lease came back.
 # firewall note:
 #   fw3 writes /proc/sys/net/ipv4/tcp_ecn from this option (default 0) on every
 #   firewall reload -- boot and each ifup -- after /etc/sysctl.d has run, so the
@@ -111,9 +120,13 @@ esac
 latest_fw=$(curl -s --max-time 5 'https://firmware-api.gl-inet.com/cloud-api/model/info?model=mt3000' 2>/dev/null |
     grep -o '"version":"[^"]*","stage":"RELEASE"' | head -1 | cut -d'"' -f4 || true)
 # Only nag when stable is actually newer (a beta ahead of stable is fine).
-if [ -n "$latest_fw" ] && [ -n "$GLVERSION" ] && [ "$latest_fw" != "$GLVERSION" ] &&
-    [ "$(printf '%s\n%s\n' "$GLVERSION" "$latest_fw" | sort -V | tail -1)" = "$latest_fw" ]; then
-    echo "  INFO stable firmware $latest_fw available (running $GLVERSION); see README-config.txt upgrade checklist"
+# A beta shares its number with the stable that follows it (4.11.0 beta1 vs
+# 4.11.0 release3), so /etc/version.type decides the tie.
+GLTYPE=$(ssh_cmd "cat /etc/version.type 2>/dev/null" | tr -d '\r\n') || true
+if [ -n "$latest_fw" ] && [ -n "$GLVERSION" ] &&
+    [ "$(printf '%s\n%s\n' "$GLVERSION" "$latest_fw" | sort -V | tail -1)" = "$latest_fw" ] &&
+    { [ "$latest_fw" != "$GLVERSION" ] || { [ -n "$GLTYPE" ] && [ "${GLTYPE#release}" = "$GLTYPE" ]; }; }; then
+    echo "  INFO stable firmware $latest_fw available (running $GLVERSION ${GLTYPE:-?}); see README-config.txt upgrade checklist"
 fi
 echo ""
 
@@ -167,6 +180,15 @@ if ! $CHECK_ONLY && [ -n "$CHANGED_PACKAGES" ]; then
             firewall)
                 ssh_do "/etc/init.d/firewall reload >/dev/null 2>&1"
                 echo "  Reloaded: firewall"
+                ;;
+            gl_timer)
+                ssh_do "/etc/init.d/gl_timer restart >/dev/null 2>&1"
+                echo "  Reloaded: gl_timer"
+                ;;
+            system)
+                # restarting logd empties the ring buffer
+                ssh_do "/etc/init.d/log restart >/dev/null 2>&1"
+                echo "  Reloaded: log"
                 ;;
         esac
     done
@@ -405,6 +427,68 @@ else
 fi
 echo ""
 
+# --- line-log (timestamped dropout evidence) ---
+# WAN ifup/ifdown via hotplug and the modem's event log via cron, appended to
+# /etc/line-log/events.log on flash. The modem password stays out of this
+# repo: pass MODEM_PASS (the sticker password of the modem's 'user' account).
+echo "=== line-log ==="
+LOCAL_LINELOG="$SCRIPT_DIR/line-log"
+local_hash=$(md5 -r "$LOCAL_LINELOG" | cut -d' ' -f1)
+remote_hash=$(ssh_cmd "md5sum /usr/bin/line-log" | cut -d' ' -f1 || true)
+if [ "$local_hash" = "$remote_hash" ]; then
+    echo "  OK  /usr/bin/line-log is current"
+else
+    fix "line-log differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
+    if ! $CHECK_ONLY; then
+        scp -O "$LOCAL_LINELOG" "$ROUTER:/usr/bin/line-log" 2>/dev/null && ssh_do "chmod +x /usr/bin/line-log" && echo "  Deployed"
+    fi
+fi
+# lua-eco is GL's library, not ours; a firmware that drops it breaks login.
+if ! $CHECK_ONLY || [ "$local_hash" = "$remote_hash" ]; then
+    ssh_cmd "line-log selftest" >/dev/null || unresolved "ERROR: line-log selftest failed (eco.hash missing from this firmware?)"
+fi
+HOTPLUG_FILE="/etc/hotplug.d/iface/90-line-log"
+HOTPLUG_CONTENT='[ "$INTERFACE" = wan ] || exit 0
+case "$ACTION" in ifup | ifdown) /usr/bin/line-log wan "$ACTION" ;; esac'
+if [ "$(ssh_cmd "cat $HOTPLUG_FILE 2>/dev/null" || true)" = "$HOTPLUG_CONTENT" ]; then
+    echo "  OK  WAN hotplug hook installed"
+else
+    fix "WAN hotplug hook missing or outdated"
+    $CHECK_ONLY || { echo "$HOTPLUG_CONTENT" | ssh "$ROUTER" "cat > $HOTPLUG_FILE" 2>/dev/null && echo "  Installed"; }
+fi
+CRON_LINE="*/5 * * * * /usr/bin/line-log modem"
+if ssh_cmd "grep -qxF '$CRON_LINE' /etc/crontabs/root"; then
+    echo "  OK  modem poll in crontab"
+else
+    fix "modem poll missing from crontab"
+    $CHECK_ONLY || { ssh_do "echo '$CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron enable && /etc/init.d/cron restart" && echo "  Added"; }
+fi
+# flock: a probe that acts runs ~90 s, longer than the cron interval.
+PROBE_CRON_LINE="* * * * * flock -n /tmp/line-log.probe.lock /usr/bin/line-log probe"
+if ssh_cmd "grep -qxF '$PROBE_CRON_LINE' /etc/crontabs/root"; then
+    echo "  OK  internet probe in crontab"
+else
+    fix "internet probe missing from crontab"
+    $CHECK_ONLY || { ssh_do "echo '$PROBE_CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron restart" && echo "  Added"; }
+fi
+if [ -n "${MODEM_PASS:-}" ]; then
+    if [ "$(ssh_cmd "cat /etc/line-log/modem.pass 2>/dev/null" || true)" = "$MODEM_PASS" ] && ! ssh_cmd "test -e /etc/line-log/login-failed"; then
+        echo "  OK  modem password set"
+    else
+        fix "modem password unset, changed, or locked out after a failed login"
+        if ! $CHECK_ONLY; then
+            printf %s "$MODEM_PASS" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/modem.pass && rm -f /etc/line-log/login-failed" 2>/dev/null && echo "  Written"
+        fi
+    fi
+elif ssh_cmd "test -s /etc/line-log/modem.pass"; then
+    echo "  OK  modem password present (MODEM_PASS unset, not compared)"
+else
+    fix "no modem password on the router"
+    $CHECK_ONLY || unresolved "re-run with MODEM_PASS=<modem sticker password> to enable modem polling"
+fi
+ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_PASS"
+echo ""
+
 # --- README ---
 echo "=== README ==="
 LOCAL_README="$SCRIPT_DIR/README-config.txt"
@@ -499,13 +583,13 @@ echo ""
 # any path in it rides along in the config backup. Verified on the 4.8.1 ->
 # 4.11.0 flash: setup-link, its boot state and the Ookla binary all vanished.
 echo "=== Sysupgrade Keep List ==="
-KEEP_PATHS="/usr/bin/setup-link /etc/init.d/setup-link /etc/rc.d/S99setup-link /etc/setup-link.last /etc/sysctl.d/99-latency-tuning.conf /usr/bin/speedtest /root/README-config.txt"
+KEEP_PATHS="/usr/bin/setup-link /etc/init.d/setup-link /etc/rc.d/S99setup-link /etc/setup-link.last /etc/sysctl.d/99-latency-tuning.conf /usr/bin/speedtest /root/README-config.txt /usr/bin/line-log /etc/hotplug.d/iface/90-line-log /etc/line-log/ /etc/crontabs/root"
 keep_missing=""
 for kp in $KEEP_PATHS; do
     ssh_cmd "grep -qxF '$kp' /etc/sysupgrade.conf 2>/dev/null" || keep_missing="$keep_missing $kp"
 done
 if [ -z "$keep_missing" ]; then
-    echo "  OK  /etc/sysupgrade.conf lists setup-link, its state, sysctl file, speedtest"
+    echo "  OK  /etc/sysupgrade.conf lists setup-link, its state, sysctl file, speedtest, line-log"
 else
     fix "/etc/sysupgrade.conf missing:$keep_missing"
     if ! $CHECK_ONLY; then
