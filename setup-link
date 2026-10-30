@@ -484,6 +484,20 @@ do_apply() {
         echo "Usage: setup-link apply <down_mbps> <up_mbps> [ethernet|dsl|docsis]"
         exit 1
     fi
+    # awk reads 'abc' as 0, which would persist a 0 kbps shaper for every boot.
+    for rate in "$dl_mbps" "$ul_mbps"; do
+        if ! echo "$rate" | awk '/^[0-9]+(\.[0-9]+)?$/ && $1 * 1000 >= 1 { ok = 1 } END { exit !ok }'; then
+            echo "Error: rate '$rate' is not a positive number of Mbps"
+            exit 1
+        fi
+    done
+    case "$linktype" in
+        ethernet | dsl | docsis) ;;
+        *)
+            echo "Error: link type '$linktype' is not ethernet, dsl or docsis"
+            exit 1
+            ;;
+    esac
 
     dl_kbps=$(echo "$dl_mbps" | awk '{printf "%d", $1 * 1000}')
     ul_kbps=$(echo "$ul_mbps" | awk '{printf "%d", $1 * 1000}')

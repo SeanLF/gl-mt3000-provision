@@ -76,6 +76,17 @@ uget() { grep "^$1=" "$UCI_STORE" | tail -1 | cut -d= -f2-; }
     [ "$(cat "$SETUP_LINK_STATE")" = "off ethernet" ]
 }
 
+@test "apply: rejects a non-numeric, zero or sub-kbps rate and an unknown link type without writing anything" {
+    for args in "abc 5" "100 0" "100 -5" "0.0001 5" "100 100 cable"; do
+        # shellcheck disable=SC2086
+        run sh "$SL" apply $args
+        [ "$status" -ne 0 ]
+        [ ! -e "$SETUP_LINK_STATE" ]
+        [ -z "$(uget sqm.eth0.download)" ]
+        [ -z "$(uget sqm.eth0.enabled)" ]
+    done
+}
+
 @test "off: disables SQM, enables offload, MTU 1500, fast buffers, keeps link type" {
     echo "apply 100 100 docsis" > "$SETUP_LINK_STATE"
     sh "$SL" apply 100 100 docsis >/dev/null
