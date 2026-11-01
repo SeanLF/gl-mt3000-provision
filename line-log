@@ -4,6 +4,7 @@
 --   line-log wan <ACTION>   from /etc/hotplug.d/iface: WAN ifup/ifdown
 --   line-log modem          from cron: new modem event-log entries + reboots
 --   line-log probe          from cron: internet down while link and lease look up
+--   line-log heartbeat      from cron: ping healthchecks.io with new events
 --   line-log selftest       PBKDF2 known-answer test (provision.sh runs it)
 --
 -- The modem's own log drops entries across its reboots, so polling copies
@@ -282,6 +283,36 @@ local function probe()
     append("internet", string.format("still down %ds after '%s'; not retrying this outage", os.time() - started, action))
 end
 
+-- Dead-man's switch: ping a healthchecks.io check every minute over the WAN,
+-- so a dropout reaches Sean's inbox ~2 min in, while the modem can still be
+-- looked at. Each ping carries the events.log lines added since the last
+-- ping that got through, so the first ping after an outage says what
+-- happened. The offset only advances on a delivered ping.
+local HC_URL_FILE = DIR .. "/hc.url"
+local HC_OFFSET = DIR .. "/hc.offset"
+local HC_MAX_BODY = 20000 -- healthchecks.io keeps up to 100 kB of a ping body
+
+local function heartbeat()
+    local url = (read_file(HC_URL_FILE) or ""):match("^%s*(%S+)")
+    if not url then return end -- provision.sh reports a missing URL
+    local log = read_file(EVENTS) or ""
+    local offset = tonumber(read_file(HC_OFFSET) or "") or 0
+    if offset > #log then offset = 0 end -- the log was cleared or replaced
+    local body = log:sub(offset + 1)
+    if #body > HC_MAX_BODY then body = "[...]\n" .. body:sub(-HC_MAX_BODY) end
+    local tmp = "/tmp/line-log.hc.body"
+    local f = assert(io.open(tmp, "w"))
+    f:write(body)
+    f:close()
+    local ok = os.execute("curl -fsS -m 15 --retry 2 -o /dev/null --data-binary @" .. q(tmp) .. " " .. q(url) .. " 2>/dev/null")
+    os.remove(tmp)
+    if ok and #log ~= offset then
+        f = assert(io.open(HC_OFFSET, "w"))
+        f:write(tostring(#log))
+        f:close()
+    end
+end
+
 local cmd = arg[1]
 os.execute("mkdir -p " .. q(DIR))
 if cmd == "wan" then
@@ -290,6 +321,8 @@ elseif cmd == "modem" then
     modem()
 elseif cmd == "probe" then
     probe()
+elseif cmd == "heartbeat" then
+    heartbeat()
 elseif cmd == "selftest" then
     -- RFC 7914 section 11 vector, truncated to the 16 bytes the modem uses.
     local got = pbkdf2_hex("passwd", "salt", 1, 16)
@@ -299,6 +332,6 @@ elseif cmd == "selftest" then
     end
     print("line-log selftest ok")
 else
-    io.stderr:write("usage: line-log wan <action> | modem | probe | selftest\n")
+    io.stderr:write("usage: line-log wan <action> | modem | probe | heartbeat | selftest\n")
     os.exit(2)
 end

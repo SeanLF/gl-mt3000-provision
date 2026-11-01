@@ -487,6 +487,30 @@ else
     $CHECK_ONLY || unresolved "re-run with MODEM_PASS=<modem sticker password> to enable modem polling"
 fi
 ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_PASS"
+# Heartbeat to healthchecks.io: an email ~2 min into a dropout. The check is
+# 'gl-mt3000 line' in seanfloyd-infra (tofu/healthchecks.tf); its ping URL is
+# a secret, so pass it as HC_URL like MODEM_PASS. flock: a ping that retries
+# through an outage can outlast the minute.
+HB_CRON_LINE="* * * * * flock -n /tmp/line-log.hb.lock /usr/bin/line-log heartbeat"
+if ssh_cmd "grep -qxF '$HB_CRON_LINE' /etc/crontabs/root"; then
+    echo "  OK  heartbeat in crontab"
+else
+    fix "heartbeat missing from crontab"
+    $CHECK_ONLY || { ssh_do "echo '$HB_CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron restart" && echo "  Added"; }
+fi
+if [ -n "${HC_URL:-}" ]; then
+    if [ "$(ssh_cmd "cat /etc/line-log/hc.url 2>/dev/null" || true)" = "$HC_URL" ]; then
+        echo "  OK  heartbeat URL set"
+    else
+        fix "heartbeat URL unset or changed"
+        $CHECK_ONLY || { printf %s "$HC_URL" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/hc.url" 2>/dev/null && echo "  Written"; }
+    fi
+elif ssh_cmd "test -s /etc/line-log/hc.url"; then
+    echo "  OK  heartbeat URL present (HC_URL unset, not compared)"
+else
+    fix "no heartbeat URL on the router"
+    $CHECK_ONLY || unresolved "re-run with HC_URL=<ping URL of the 'gl-mt3000 line' check> to enable dropout emails"
+fi
 echo ""
 
 # --- README ---

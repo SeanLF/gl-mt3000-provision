@@ -261,6 +261,14 @@ LINE-LOG (dropout evidence for the ISP, since 2026-10-01)
                      4/22, ...". Catches on-and-off loss the 3-miss rule
                      can't. Lost at the gateway too = cable segment.
   note               hand-added context (deliberate reboots, reconstructions)
+Alerts: cron every minute, 'line-log heartbeat' pings the healthchecks.io
+check 'gl-mt3000 line' (seanfloyd-infra tofu/healthchecks.tf; 60 s period +
+60 s grace, email). No ping for ~2 min = an email while the line is still
+down. Each ping's body is the events.log lines added since the last ping that
+got through, so the first ping after an outage carries what happened; the
+check's page on healthchecks.io shows it. The ping URL is a secret:
+provision.sh writes HC_URL to /etc/line-log/hc.url (0600). The delivered
+offset is /etc/line-log/hc.offset.
 Read it: ssh root@192.168.8.1 cat /etc/line-log/events.log
 Password: provision.sh writes MODEM_PASS to /etc/line-log/modem.pass (0600);
 never in this repo. One rejected login (not a timeout) creates /etc/line-log/login-failed and
