@@ -44,3 +44,4 @@ ssh "${ROUTER:-root@192.168.8.1}" cat /etc/line-log/events.log |
 
 [tools]
 "aqua:bats-core/bats-core" = "latest"
+"pipx:check-jsonschema" = "0.40.0"
