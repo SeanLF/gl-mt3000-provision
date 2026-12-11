@@ -13,7 +13,7 @@ elseif cmd == "modem" then
     local modem_host = net.modem_address()
     if modem_host then modem.poll(modem_host) end
 elseif cmd == "probe" then
-    probe.run(net.modem_address())
+    probe.run(net.ping_modem_address())
 elseif cmd == "heartbeat" then
     heartbeat.run()
 elseif cmd == "outages" then

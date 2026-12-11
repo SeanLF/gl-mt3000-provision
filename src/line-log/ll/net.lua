@@ -51,12 +51,25 @@ function M.mac_matches(expected, actual)
     return expected:lower() == actual:lower()
 end
 
-function M.modem_address()
+local function gateway_and_expected()
     local gw = M.wan_gateway()
     if gw == "" then return nil end
     local expected = ((sys.read_file(sys.dir .. "/modem.mac") or ""):gsub("^%s+", ""):gsub("%s+$", ""))
     if expected == "" then return nil end
-    if M.mac_matches(expected, M.gateway_mac(gw)) then return gw end
+    return gw, expected
+end
+
+function M.modem_address()
+    local gw, expected = gateway_and_expected()
+    if gw and M.mac_matches(expected, M.gateway_mac(gw)) then return gw end
+    return nil
+end
+
+function M.ping_modem_address()
+    local gw, expected = gateway_and_expected()
+    if not gw then return nil end
+    local actual = M.gateway_mac(gw)
+    if actual == nil or M.mac_matches(expected, actual) then return gw end
     return nil
 end
 

@@ -68,3 +68,34 @@ describe("net.modem_address gate", function()
         assert.is_nil(net.modem_address())
     end)
 end)
+
+describe("net.ping_modem_address", function()
+    before_each(function() fake.reset() end)
+
+    it("keeps the modem when its neighbour entry has no MAC, as while it is down", function()
+        set_gw("192.168.0.1")
+        set_neigh(nil)
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.are.equal("192.168.0.1", net.ping_modem_address())
+    end)
+
+    it("accepts a matching MAC", function()
+        set_gw("192.168.0.1")
+        set_neigh("02:00:00:00:00:01")
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.are.equal("192.168.0.1", net.ping_modem_address())
+    end)
+
+    it("rejects a different MAC", function()
+        set_gw("192.168.0.1")
+        set_neigh("02:00:00:00:00:02")
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.is_nil(net.ping_modem_address())
+    end)
+
+    it("rejects when modem.mac is missing", function()
+        set_gw("192.168.0.1")
+        set_neigh(nil)
+        assert.is_nil(net.ping_modem_address())
+    end)
+end)
