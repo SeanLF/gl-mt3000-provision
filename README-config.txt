@@ -208,11 +208,20 @@ The deploy writes hc_url from private/secrets.toml to /etc/line-log/hc.url
 (0600; private/ is never committed). The delivered
 offset is /etc/line-log/hc.offset (a byte offset into events.jsonl; it
 resets to 0 when past the end of the file).
-Read it: ssh root@192.168.8.1 cat /etc/line-log/events.jsonl, or classify
-incidents from the laptop with 'mise run outages [YYYY-MM-DD]', which
-fetches events.log then events.jsonl and prints one line per incident
-(modem-crash, lease-stuck, modem-lan-flap, isp-core, line) plus a daily
-noise count for unmatched loss events.
+Read it: 'mise run outages [YYYY-MM-DD]' prints both logs as text lines,
+without routine modem chatter and without loss where fewer than 3 targets
+dropped a ping and none dropped 4. Read the incidents off it:
+- wan ifdown/ifup a few seconds apart, no modem-boot: the modem's LAN port
+  flapped (one about 18 min after a modem boot is routine).
+- modem-unreachable, wan down, then modem-reachable and modem-boot: the
+  modem crashed and rebooted.
+- far hosts losing pings while the modem and ISP gateway answer: the ISP's
+  core; a trace line shows the last hop that answered. Blips at 03:00 are
+  ISP maintenance.
+- isp-gw and far hosts losing pings together, or T3/T4 time-outs and lost
+  sync in modem-log: the cable line.
+- only the ISP gateway losing pings: the CMTS deprioritising ping, harmless.
+- wan ifdown/ifup right after internet-action: the probe's own recovery.
 Login: the deploy writes modem_user/modem_pass from private/parents.toml to
 /etc/line-log/modem.user and modem.pass (0600), and modem_mac to
 /etc/line-log/modem.mac (0600); private/ is never committed. line-log logs in

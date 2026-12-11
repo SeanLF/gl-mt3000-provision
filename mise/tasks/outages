@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
-#MISE description="Classify line-log incidents since a date from events.log and events.jsonl"
+#MISE description="Line events since a date, as text, minus routine modem chatter and single-ping loss"
 #USAGE arg "[since]" help="YYYY-MM-DD; default 7 days ago"
 set -euo pipefail
 since=${usage_since:-$(date -v-7d +%F)}
 eval "$(luarocks --tree lua_modules path)"
-ssh "${ROUTER:-root@192.168.8.1}" 'cat /etc/line-log/events.log /etc/line-log/events.jsonl 2>/dev/null || true' |
-    LUA_PATH="$PWD/src/line-log/?.lua;${LUA_PATH:-};;" lua src/line-log/main.lua outages "$since"
+router=${ROUTER:-192.168.8.1}
+[[ $router == *@* ]] || router=root@$router
+{
+    ssh "$router" 'cat /etc/line-log/events.log 2>/dev/null || true'
+    ssh "$router" 'cat /etc/line-log/events.jsonl 2>/dev/null || true' | LUA_PATH="$PWD/src/line-log/?.lua;${LUA_PATH:-};;" lua src/line-log/main.lua show
+} | awk -v s="$since" '$1 < s { next }
+    / modem-log / && /CM-STATUS|DHCP RENEW WARNING/ { next }
+    / loss / { n = 0; big = 0
+        for (i = 1; i <= NF; i++) if ($i ~ "^[0-9]+/[0-9]+") { split($i, a, "/"); if (a[1] > 0) n++; if (a[1] >= 4) big = 1 }
+        if (n < 3 && !big) next }
+    { print }'
