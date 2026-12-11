@@ -151,6 +151,10 @@ local function modem()
 
     -- salt "none" = an unsalted account (the the modem's user login); its
     -- web UI then sends the password as typed.
+    if salts.salt == "none" and pass ~= "" then
+        append("modem-api-error", "modem offers plaintext login for a non-blank password; refusing to send it")
+        return
+    end
     local final = salts.salt == "none" and pass
         or pbkdf2_hex(pbkdf2_hex(pass, salts.salt, 1000, 16), salts.saltwebui, 1000, 16)
     local login, lerr = request("/api/v1/session/login", { username = user, password = final })
@@ -244,6 +248,27 @@ end
 -- loss. Baseline that day was 0 lost of 360, so a line here is never noise.
 -- Loss at the gateway too = cable segment; only further out = deeper in.
 local LOSS_COUNT = tonumber(os.getenv("LINE_LOG_LOSS_COUNT")) or 22 -- ~44 s at 2 s
+
+local function trace_far(hosts, labels)
+    local cmds, far = {}, {}
+    for _, h in ipairs(hosts) do
+        if not labels[h] then
+            far[#far + 1] = h
+            cmds[#cmds + 1] = string.format("traceroute -n -q 1 -w 1 -m 10 -i eth0 %s > /tmp/line-log.trace.%d 2>&1 &", q(h), #far)
+        end
+    end
+    os.execute(table.concat(cmds, " ") .. " wait")
+    for i, h in ipairs(far) do
+        local out = read_file("/tmp/line-log.trace." .. i) or ""
+        os.remove("/tmp/line-log.trace." .. i)
+        local hops = {}
+        for n, rest in out:gmatch("\n%s*(%d+)%s+([^\n]*)") do
+            hops[#hops + 1] = n .. " " .. (rest:match("^(%d+%.%d+%.%d+%.%d+)") or "*")
+        end
+        append("trace", string.format("%s: %s", h, #hops > 0 and table.concat(hops, ", ") or "no output"))
+    end
+end
+
 local function sample_loss()
     local hosts, labels = {}, {}
     local gw = wan_gateway()
@@ -265,6 +290,7 @@ local function sample_loss()
     end
     os.execute(table.concat(cmds, " ") .. " wait")
     local parts, lost_any = {}, false
+    local far_all_down, isp_up, nfar = true, true, 0
     for i, h in ipairs(hosts) do
         local out = read_file("/tmp/line-log.loss." .. i) or ""
         os.remove("/tmp/line-log.loss." .. i)
@@ -272,8 +298,16 @@ local function sample_loss()
         sent, got = tonumber(sent) or LOSS_COUNT, tonumber(got) or 0
         if got < sent then lost_any = true end
         parts[#parts + 1] = string.format("%s%s %d/%d", h, labels[h] or "", sent - got, sent)
+        local lost = sent - got
+        if labels[h] then
+            if lost * 4 > sent then isp_up = false end
+        else
+            nfar = nfar + 1
+            if lost * 2 < sent then far_all_down = false end
+        end
     end
     if lost_any then append("loss", table.concat(parts, ", ") .. " lost") end
+    if far_all_down and isp_up and nfar > 0 then trace_far(hosts, labels) end
 end
 
 -- 2026-10-26: the modem re-registered in 80 s but nothing flowed for 20 min,
@@ -378,7 +412,7 @@ os.execute("mkdir -p " .. q(DIR))
 if cmd == "modem" or cmd == "probe" then
     local gw = wan_gateway()
     -- A private gateway is the modem routing for us; a public one is the ISP's.
-    if gw:match("^192%.168%.") or gw:match("^10%.") or gw:match("^172%.") then MODEM = gw end
+    if gw == "192.168.0.1" then MODEM = gw end
 end
 if cmd == "wan" then
     append("wan", arg[2] or "?")
