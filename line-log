@@ -1,31 +1,12 @@
 #!/usr/bin/lua5.4
--- line-log: timestamped evidence of line dropouts, kept on flash.
---
---   line-log wan <ACTION>   from /etc/hotplug.d/iface: WAN ifup/ifdown
---   line-log modem          from cron: new modem event-log entries + reboots;
---                           keeps the modem's remote log pointed at modem-syslog
---   line-log probe          from cron: internet down while link and lease look up
---   line-log heartbeat      from cron: ping healthchecks.io with new events
---   line-log selftest       PBKDF2 known-answer test (provision.sh runs it)
---
--- The modem's own log drops entries across its reboots, so polling copies
--- them out while they exist. Times are router local; modem entries also
--- carry the modem's UTC timestamp verbatim.
 
 local DIR = os.getenv("LINE_LOG_DIR") or "/etc/line-log"
 local EVENTS = DIR .. "/events.log"
 local PASS_FILE = DIR .. "/modem.pass"
--- Login name: 'user' on the the modem, blank on the the modem (since 2026-11-14).
 local USER_FILE = DIR .. "/modem.user"
--- A wrong password increments the modem's lockout counter; after one
--- failure we stop until provision.sh rewrites the password and clears this.
 local LOGIN_FAILED = DIR .. "/login-failed"
 local DOWN_FLAG = "/tmp/line-log.modem-down"
 local JAR = "/tmp/line-log.cookies"
--- Bridge mode: the modem answers at 192.168.100.1. Router mode: it is the
--- WAN gateway (192.168.0.1). Set at dispatch from the live route.
--- The the modem only serves its DOCSIS log in router mode; in bridge mode or
--- with MAC passthrough its user login sees System and WAN only.
 local BRIDGE_MODEM = "192.168.100.1"
 local MODEM = BRIDGE_MODEM
 
@@ -65,7 +46,6 @@ local function auth_cookie()
     end
 end
 
--- Returns the decoded JSON body, or nil and an error string.
 local function request(path, form, timeout)
     local cjson = require "cjson.safe"
     local cmd = { "curl -s --max-time", timeout or 20, "-b", JAR, "-c", JAR,
@@ -97,11 +77,6 @@ local function sh_out(cmd)
     return (s:gsub("%s+$", ""))
 end
 
--- The modem forgets its log on restart, so have it send each message to
--- modem-syslog here as it happens (2026-11-19: a crash left no trace).
--- Re-applied whenever it drifts: a reset or replaced modem starts with it
--- off, and our WAN address comes from the modem's DHCP. Router mode only;
--- in bridge mode the modem cannot reach our public address.
 local REMOTE_LOG_PORT = "514"
 local function ensure_remote_log()
     if MODEM == BRIDGE_MODEM then return end
@@ -111,8 +86,6 @@ local function ensure_remote_log()
     local d = r and r.data
     if not d then return end
     if d.enable == "true" and d.host == want and d.port == REMOTE_LOG_PORT then return end
-    -- level 255 = critical..inform; module 3 = system + event (4, firewall,
-    -- would log every dropped probe from the internet).
     local res = request("/api/v1/remotelog", { enable = "true", level = "255", module = "3",
         host = want, port = REMOTE_LOG_PORT })
     append("modem-remotelog", string.format("set to %s:%s (was enable=%s %s:%s)%s", want, REMOTE_LOG_PORT,
@@ -131,7 +104,6 @@ local function modem()
     local user = (read_file(USER_FILE) or "user"):gsub("%s+$", "")
     os.remove(JAR)
 
-    -- Log the first failure of a streak only; the streak itself is the evidence.
     local function unreachable(err)
         if not read_file(DOWN_FLAG) then
             append("modem-unreachable", err)
@@ -149,8 +121,6 @@ local function modem()
         append("modem-reachable", "")
     end
 
-    -- salt "none" = an unsalted account (the the modem's user login); its
-    -- web UI then sends the password as typed.
     if salts.salt == "none" and pass ~= "" then
         append("modem-api-error", "modem offers plaintext login for a non-blank password; refusing to send it")
         return
@@ -158,8 +128,6 @@ local function modem()
     local final = salts.salt == "none" and pass
         or pbkdf2_hex(pbkdf2_hex(pass, salts.salt, 1000, 16), salts.saltwebui, 1000, 16)
     local login, lerr = request("/api/v1/session/login", { username = user, password = final })
-    -- A modem going down mid-login returns nothing; only an answer counts
-    -- as a rejected password (2026-10-07 stopped polling for 18 days).
     if not login then
         unreachable(lerr)
         return
@@ -188,14 +156,11 @@ local function modem()
         last_fw = line:match("^%S+ modem%-firmware (%S+)") or last_fw
     end
 
-    -- 2026-10-26 found the firmware had gone from 19.3A54-58 to an older
-    -- 19.3A42-94 with no record of when; the ISP pushes it, not us.
     local fw = sys and sys.data and sys.data.FirmwareName
     if fw and fw ~= "" and fw ~= "NA" and fw ~= last_fw then
         append("modem-firmware", fw .. (last_fw and (" (was " .. last_fw .. ")") or ""))
     end
 
-    -- Boot time to the minute; uptime jitter between polls stays inside it.
     local uptime = tonumber(d.UpTime)
     if uptime then
         local boot = os.time() - uptime
@@ -225,9 +190,6 @@ local function wan_gateway()
     return sh_out("ifstatus wan | jsonfilter -e '@.route[@.target=\"0.0.0.0\"].nexthop'")
 end
 
--- Router mode hides the ISP gateway behind the modem's NAT: it is hop 2.
--- Cached an hour as "<epoch> <ip>"; a failed lookup (mid-outage) keeps the
--- old one, so loss sampling still covers the gateway while it matters.
 local ISP_GW_CACHE = "/tmp/line-log.isp-gw"
 local function isp_gateway()
     local at, ip = (read_file(ISP_GW_CACHE) or ""):match("^(%d+) (%S+)")
@@ -241,13 +203,7 @@ local function isp_gateway()
     return ip
 end
 
--- 2026-10-30 11:42-11:47: a Mac lost internet on and off for 5 min and
--- nothing here noticed, because one ping per target per minute rarely misses
--- three minutes running. This pings the ISP gateway (first hop past the
--- modem) and two internet hosts every 2 s for most of the minute and logs any
--- loss. Baseline that day was 0 lost of 360, so a line here is never noise.
--- Loss at the gateway too = cable segment; only further out = deeper in.
-local LOSS_COUNT = tonumber(os.getenv("LINE_LOG_LOSS_COUNT")) or 22 -- ~44 s at 2 s
+local LOSS_COUNT = tonumber(os.getenv("LINE_LOG_LOSS_COUNT")) or 22
 
 local function trace_far(hosts, labels)
     local cmds, far = {}, {}
@@ -274,7 +230,6 @@ local function sample_loss()
     local gw = wan_gateway()
     if gw ~= "" then hosts[#hosts + 1] = gw end
     if gw == MODEM then
-        -- Router mode: the gateway is the modem, so add the ISP's own.
         labels[gw] = " (modem)"
         local isp = isp_gateway()
         if isp then hosts[#hosts + 1] = isp; labels[isp] = " (isp-gw)" end
@@ -310,13 +265,8 @@ local function sample_loss()
     if far_all_down and isp_up and nfar > 0 then trace_far(hosts, labels) end
 end
 
--- 2026-10-26: the modem re-registered in 80 s but nothing flowed for 20 min,
--- while eth0 stayed up with a valid lease, so hotplug logged nothing. This
--- catches that case, records what still answers, and tries one lease
--- renewal: back after it = the ISP side wanted a fresh DHCP; still down =
--- the modem or plant.
 local PROBE_STATE = "/tmp/line-log.probe"
-local PROBE_FAILS = 3 -- cron runs every minute, so ~3 min down before acting
+local PROBE_FAILS = 3
 
 local function probe()
     local targets = {}
@@ -331,14 +281,12 @@ local function probe()
         f:close()
     end
 
-    -- Link or lease down is a WAN event hotplug already logs.
     if read_file("/sys/class/net/eth0/carrier") ~= "1\n"
         or sh_out("ifstatus wan | jsonfilter -e @.up") ~= "true" then
         os.remove(PROBE_STATE)
         return
     end
 
-    -- Once an outage is logged its lines say enough; don't add one a minute.
     if not state:match("^down") then sample_loss() end
 
     if internet_ok(targets) then
@@ -377,21 +325,16 @@ local function probe()
     append("internet", string.format("still down %ds after '%s'; not retrying this outage", os.time() - started, action))
 end
 
--- Dead-man's switch: ping a healthchecks.io check every minute over the WAN,
--- so a dropout reaches Sean's inbox ~2 min in, while the modem can still be
--- looked at. Each ping carries the events.log lines added since the last
--- ping that got through, so the first ping after an outage says what
--- happened. The offset only advances on a delivered ping.
 local HC_URL_FILE = DIR .. "/hc.url"
 local HC_OFFSET = DIR .. "/hc.offset"
-local HC_MAX_BODY = 20000 -- healthchecks.io keeps up to 100 kB of a ping body
+local HC_MAX_BODY = 20000
 
 local function heartbeat()
     local url = (read_file(HC_URL_FILE) or ""):match("^%s*(%S+)")
-    if not url then return end -- provision.sh reports a missing URL
+    if not url then return end
     local log = read_file(EVENTS) or ""
     local offset = tonumber(read_file(HC_OFFSET) or "") or 0
-    if offset > #log then offset = 0 end -- the log was cleared or replaced
+    if offset > #log then offset = 0 end
     local body = log:sub(offset + 1)
     if #body > HC_MAX_BODY then body = "[...]\n" .. body:sub(-HC_MAX_BODY) end
     local tmp = "/tmp/line-log.hc.body"
@@ -411,7 +354,6 @@ local cmd = arg[1]
 os.execute("mkdir -p " .. q(DIR))
 if cmd == "modem" or cmd == "probe" then
     local gw = wan_gateway()
-    -- A private gateway is the modem routing for us; a public one is the ISP's.
     if gw == "192.168.0.1" then MODEM = gw end
 end
 if cmd == "wan" then
@@ -423,7 +365,6 @@ elseif cmd == "probe" then
 elseif cmd == "heartbeat" then
     heartbeat()
 elseif cmd == "selftest" then
-    -- RFC 7914 section 11 vector, truncated to the 16 bytes the modem uses.
     local got = pbkdf2_hex("passwd", "salt", 1, 16)
     if got ~= "55ac046e56e3089fec1691c22544b605" then
         io.stderr:write("line-log selftest FAILED: " .. got .. "\n")

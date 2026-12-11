@@ -1,24 +1,12 @@
 #!/usr/bin/eco
--- modem-syslog: keep the modem's own log messages on the router's flash.
---
--- The the modem wipes its event log when it restarts and records no reason,
--- so a crash leaves nothing behind (2026-11-19 11:44: it stopped answering
--- for ~45 s, then restarted). Its remote-log setting sends each message as
--- it happens; this keeps them. 'line-log modem' points the modem here, and
--- the firewall rule in provision.sh admits only the modem.
---
--- Runs under eco (GL's lua-eco), not lua5.4: eco.socket needs its loop.
 
 local socket = require "eco.socket"
 
 local DIR = os.getenv("LINE_LOG_DIR") or "/etc/line-log"
 local LOG = DIR .. "/modem-syslog.log"
-local MAX = 256 * 1024 -- then one rotation to .1: at most ~512 KiB of flash
--- Router-mode and bridge-mode modem addresses (see line-log).
+local MAX = 256 * 1024
 local MODEMS = { ["192.168.0.1"] = true, ["192.168.100.1"] = true }
 local PORT = tonumber(os.getenv("MODEM_SYSLOG_PORT")) or 514
--- The the modem's config library logs every lock and lookup: ~280 B/s idle
--- (2026-11-19), which would roll the file every ~15 min. Nothing else.
 local NOISE = { "UTOPIA: system%.utctx ", "UTOPIA: .*syscfg_lib%.c:%d+, entering syscfg_init$" }
 
 local function noise(msg)

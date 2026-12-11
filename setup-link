@@ -1,15 +1,4 @@
 #!/bin/sh
-# setup-link: Configure SQM, hardware offload, MTU, and TCP tuning for GL-MT3000
-#
-# New location? Just run:  setup-link arrive
-#
-# Manual control:
-#   setup-link test                                     Speed test + suggestions
-#   setup-link apply <down_mbps> <up_mbps> [ethernet|dsl|docsis]  Apply SQM config
-#   setup-link off                                      Fast link: HW offload, no SQM
-#   setup-link wifi <ssid> <key>                        Join WiFi as repeater uplink
-#   setup-link country [CC]                             Set/detect WiFi country code
-#   setup-link status                                   Show current config
 
 set -e
 
@@ -17,22 +6,15 @@ SQM_WAS_ENABLED=""
 STATE_FILE="${SETUP_LINK_STATE:-/etc/setup-link.last}"
 SQM_INIT="${SETUP_LINK_SQM_INIT:-/etc/init.d/sqm}"
 
-# Shaping decision. Below 100 Mbps CAKE always pays for itself. Above it, the
-# question is whether the link bloats: measure ping under load and shape only if
-# it does. Above CAKE_MAX_KBPS the MT3000 CPU is the bottleneck, so run unshaped.
-BLOAT_OK_MS=10       # loaded-minus-idle avg ping at or below this = clean unshaped
-CAKE_MAX_KBPS=300000 # CAKE ceiling on the mt7981 without hardware offload: an ESTIMATE, not measured
-MIN_MBPS=1           # a measured rate below this is a stalled transfer, not a link
+BLOAT_OK_MS=10
+CAKE_MAX_KBPS=300000
+MIN_MBPS=1
 LATENCY_TARGET="${SETUP_LINK_LATENCY_TARGET:-1.1.1.1}"
-# Transfer caps per phase; max_time 10 s bounds slow links, these bound fast ones
-# (tethered phones pay per byte): at most ~150 MB per arrive.
 CF_DL_BYTES=104857600
 CF_UL_BYTES=52428800
 
-# --- helpers ---
-
 tune_tcp() {
-    tier="$1" # slow (<50M), medium (50-100M), fast (>100M)
+    tier="$1"
     case "$tier" in
         slow)
             sysctl -qw net.ipv4.tcp_rmem="4096 32768 524288"
@@ -82,12 +64,8 @@ detect_timezone() {
     curl -s --max-time 5 http://ip-api.com/line/?fields=timezone 2>/dev/null
 }
 
-# LuCI ships the canonical IANA -> POSIX timezone map; use it so the clock gets
-# real DST rules (America/Toronto -> EST5EDT,M3.2.0,M11.1.0) instead of a bare
-# offset that would not follow daylight saving.
 TZDATA_LUA="${SETUP_LINK_TZDATA:-/usr/lib/lua/luci/sys/zoneinfo/tzdata.lua}"
 posix_for_zone() {
-    # tzdata.lua lines look like:  { 'America/Toronto', 'EST5EDT,M3.2.0,M11.1.0' },
     [ -f "$TZDATA_LUA" ] || return 1
     awk -F"'" -v z="$1" '$2 == z { print $4; exit }' "$TZDATA_LUA"
 }
@@ -97,13 +75,10 @@ check_internet() {
     ping -c 1 -W 2 8.8.8.8 >/dev/null 2>&1
 }
 
-# True when the repeater daemon answers ubus -- a quick liveness probe.
 repeater_running() {
     ubus -t 3 call repeater status >/dev/null 2>&1
 }
 
-# Bring the repeater daemon up if it isn't already. Returns non-zero if it
-# still won't answer ubus after starting (caller decides how loud to be).
 ensure_repeater() {
     repeater_running && return 0
     /etc/init.d/repeater enable
@@ -112,9 +87,6 @@ ensure_repeater() {
     repeater_running
 }
 
-# List nearby networks via the repeater daemon survey, strongest first,
-# one line per ssid+band. Auth shown for info only -- repeater connect
-# auto-detects encryption, only ssid+key are needed to join.
 scan_networks() {
     ensure_repeater || true
     echo "  Scanning..."
@@ -149,14 +121,12 @@ scan_networks() {
         echo "  No networks found."
     fi
 
-    # a disabled radio cannot scan, so its band silently vanishes from the list
     if [ "$(uci -q get wireless.mt798111.disabled)" = "1" ]; then
         echo "  NOTE: 2.4GHz radio is disabled; 2g networks not shown. Enable:"
         echo "    uci set wireless.mt798111.disabled='0' && uci commit wireless && wifi reload"
     fi
 }
 
-# Interactive helper: no uplink, walk the user through connecting one.
 offer_uplink() {
     echo ""
     echo "  No uplink detected. Connect one:"
@@ -190,7 +160,6 @@ offer_uplink() {
     return 1
 }
 
-# Gate for commands that need internet. Interactive: offer to connect.
 require_internet() {
     check_internet && return 0
     echo "  No internet (1.1.1.1 and 8.8.8.8 unreachable)."
@@ -207,13 +176,6 @@ save_state() {
     echo "$*" >"$STATE_FILE"
 }
 
-# --- latency under load ---
-# One instrument for idle and loaded: fping (4.11+) or busybox ping to
-# LATENCY_TARGET. gl_speedtest's own ping lines go to a different target
-# (Cloudflare's edge), so mixing the two would fake the threshold.
-
-# "avg max" ping in ms over $1 samples $2 ms apart; empty on failure. -t 2000
-# so the slow, bloated replies count instead of being dropped as lost.
 ping_stats() {
     if command -v fping >/dev/null 2>&1; then
         fping -c "$1" -p "$2" -t 2000 -q "$LATENCY_TARGET" 2>&1
@@ -222,9 +184,6 @@ ping_stats() {
     fi | sed -n 's#.*min/avg/max = [0-9.]*/\([0-9.]*\)/\([0-9.]*\).*#\1 \2#p'
 }
 
-# Run "$@" (stdout to file $1) while sampling ping in 2 s windows for its whole
-# life; LOADED_MS = the worst window's average. Sampling starts a second in so
-# the transfer is already saturating.
 under_load() {
     out="$1"
     shift
@@ -242,7 +201,6 @@ under_load() {
     return $rc
 }
 
-# BLOAT_MS = worst loaded avg minus idle avg, whole ms; empty if unmeasured.
 compute_bloat() {
     BLOAT_MS=""
     [ -n "${IDLE_MS:-}" ] || return 0
@@ -256,9 +214,6 @@ compute_bloat() {
     BLOAT_MS=$(echo "$worst $IDLE_MS" | awk '{ d = $1 - $2; if (d < 0) d = 0; printf "%d", d + 0.5 }')
 }
 
-# Single source for the verdict and its reason: "off|why" or "apply|why".
-# Unmeasured latency on a fast link shapes rather than gambles: the tax is
-# ~8% throughput, the alternative is a bloated link persisted at every boot.
 decision_reason() {
     dl="$1"
     if [ "$dl" -gt "$CAKE_MAX_KBPS" ]; then
@@ -287,14 +242,10 @@ explain_decision() {
     echo "  $(decision_reason "$1" | cut -d'|' -f2-)"
 }
 
-# A parsed rate below MIN_MBPS is a stalled transfer (captive portal, dying
-# LTE): fail loudly rather than persist it as the shaper rate at every boot.
 rates_plausible() {
     [ -n "$1" ] && [ -n "$2" ] || return 1
     [ "$(echo "$1 $2 $MIN_MBPS" | awk '{ print ($1 >= $3 && $2 >= $3 / 10) ? 1 : 0 }')" = 1 ]
 }
-
-# --- speed test core (returns DL_MBPS, UL_MBPS, IDLE_MS, LOADED_*_MS via globals) ---
 
 run_speedtest() {
     require_internet || return 1
@@ -311,9 +262,6 @@ run_speedtest() {
     set -- $(ping_stats 10 200)
     IDLE_MS="${1:-}"
 
-    # 4.11+ ships gl_speedtest (Cloudflare, nearest PoP, no server roulette).
-    # Prefer it; fall back to the hand-copied Ookla CLI when it is absent or
-    # gives nothing usable.
     ok=1
     if command -v gl_speedtest >/dev/null 2>&1; then
         speedtest_cloudflare && ok=0
@@ -334,12 +282,6 @@ run_speedtest() {
     echo "  Upload:   ${UL_MBPS} Mbps"
 }
 
-# gl_speedtest args: bytes interval max_time connect_timeout concurrency.
-# Output per phase (captured from 4.11.0 beta1, 2026-09-10):
-#   [13:40:06.350] download average 100.51 Mbps
-#   [13:40:06.350] download 105.16 Mbps            <- peak; the average is shaped
-# One phase to stdout, retried once: a dropped connection to the edge
-# otherwise costs the whole arrive.
 cf_phase() {
     tmp=$(mktemp)
     gl_speedtest "$1" "$2" 1.0 10 5 4 >"$tmp" 2>/dev/null || true
@@ -351,7 +293,6 @@ cf_phase() {
     rm -f "$tmp"
 }
 
-# Last numeric value before "Mbps"/"ms" on the last line matching $1 in file $2.
 cf_value() {
     awk -v k="$1" 'index($0, k) { v = $(NF - 1) } END { if (v ~ /^[0-9]+(\.[0-9]+)?$/) print v }' "$2"
 }
@@ -381,8 +322,6 @@ speedtest_ookla() {
     under_load "$raw" speedtest --accept-license --accept-gdpr -f json || true
     RAW=$(cat "$raw")
     rm -f "$raw"
-    # Ookla runs both directions inside one process; the worst 2 s window over
-    # the whole run stands for both.
     LOADED_DL_MS="$LOADED_MS"
     LOADED_UL_MS="$LOADED_MS"
     [ -n "$RAW" ] || return 1
@@ -391,8 +330,6 @@ speedtest_ookla() {
     UL_BPS=$(echo "$RAW" | grep -o '"upload":{[^}]*}' | grep -o '"bandwidth":[0-9]*' | cut -d: -f2) || true
     dl=$(echo "${DL_BPS:-0}" | awk '{ printf "%.2f", ($1 * 8) / 1000000 }')
     ul=$(echo "${UL_BPS:-0}" | awk '{ printf "%.2f", ($1 * 8) / 1000000 }')
-    # An unparseable or stalled result must fail loudly: it would otherwise be
-    # applied as an SQM rate and persisted for replay at every boot.
     if [ -z "$DL_BPS" ] || [ -z "$UL_BPS" ] || ! rates_plausible "$dl" "$ul"; then
         echo "  Could not parse a usable speedtest result."
         return 1
@@ -415,8 +352,6 @@ restore_sqm() {
         SQM_WAS_ENABLED=""
     fi
 }
-
-# --- commands ---
 
 do_status() {
     echo "=== SQM ==="
@@ -469,7 +404,6 @@ do_test() {
     fi
 }
 
-# Link type from the last apply, so re-runs at the same place keep it.
 last_linktype() {
     lt=$(awk '$1 == "apply" { print $4 } $1 == "off" { print $2 }' "$STATE_FILE" 2>/dev/null || true)
     echo "${lt:-ethernet}"
@@ -484,7 +418,6 @@ do_apply() {
         echo "Usage: setup-link apply <down_mbps> <up_mbps> [ethernet|dsl|docsis]"
         exit 1
     fi
-    # awk reads 'abc' as 0, which would persist a 0 kbps shaper for every boot.
     for rate in "$dl_mbps" "$ul_mbps"; do
         if ! echo "$rate" | awk '/^[0-9]+(\.[0-9]+)?$/ && $1 * 1000 >= 1 { ok = 1 } END { exit !ok }'; then
             echo "Error: rate '$rate' is not a positive number of Mbps"
@@ -533,8 +466,6 @@ do_apply() {
         iqdisc_opts="nat ingress diffserv4 wash split-gso rtt 50ms"
         set_mtu 1450
     elif [ "$linktype" = "docsis" ]; then
-        # DOCSIS frames carry 18 bytes of overhead per packet (CAKE's own
-        # 'docsis' keyword); the generic 34 is safe but wastes ~1% on cable.
         linklayer="ethernet"
         overhead="18"
         script="layer_cake.qos"
@@ -552,8 +483,6 @@ do_apply() {
 
     echo "  SQM: ${sqm_dl}/${sqm_ul} kbps, ${linklayer}, overhead ${overhead}"
 
-    # GL's first-boot scripts can delete the section; setting options on a
-    # missing section is an error and would abort the boot replay.
     uci -q get sqm.eth0 >/dev/null || uci set sqm.eth0=queue
     uci set sqm.eth0.enabled='1'
     uci set sqm.eth0.interface='eth0'
@@ -574,8 +503,6 @@ do_apply() {
 
 do_off() {
     echo "Disabling SQM..."
-    # The section may not exist yet (fresh router, or deleted by a GL
-    # first-boot script); there is nothing to disable then.
     uci -q get sqm.eth0 >/dev/null && uci set sqm.eth0.enabled='0'
     uci commit sqm
     "$SQM_INIT" stop 2>/dev/null
@@ -584,7 +511,6 @@ do_off() {
     set_mtu 1500
     tune_tcp fast
 
-    # Keep the link type so a later apply at the same place can offer it.
     save_state off "$(last_linktype)"
     echo "Done."
 }
@@ -611,8 +537,6 @@ do_wifi() {
         exit 1
     fi
 
-    # disabled=1 (web UI toggle) kills the daemon, which also removes the
-    # ubus repeater API. Re-enable + start before trying to connect.
     if [ "$(uci -q get repeater.@main[0].disabled)" = "1" ]; then
         uci set repeater.@main[0].disabled='0'
         uci commit repeater
@@ -703,7 +627,6 @@ do_country() {
     uci set wireless.mt798112.country="$cc"
     uci commit wireless
 
-    # Return 2 to signal "needs reboot"
     return 2
 }
 
@@ -743,17 +666,14 @@ do_arrive() {
     echo "=== New Location Setup ==="
     echo ""
 
-    # Step 0: Uplink (country detection and speed test both need internet)
     require_internet || return 1
     echo ""
 
-    # Step 1: Country
     echo "--- Country ---"
     country_rc=0
     do_country || country_rc=$?
 
     if [ "$country_rc" -eq 2 ]; then
-        # Country changed, needs reboot before speed test
         echo ""
         echo "  Country changed. Reboot needed for WiFi channels."
         echo "  After reboot, run: setup-link arrive"
@@ -776,12 +696,10 @@ do_arrive() {
 
     echo ""
 
-    # Step 1b: Timezone (same WAN-IP geolocation basis as country)
     echo "--- Timezone ---"
     do_timezone || true
     echo ""
 
-    # Step 2: Speed test + auto-apply
     echo "--- Speed Test ---"
     run_speedtest || true
     if [ -z "${DL_MBPS:-}" ]; then
@@ -794,7 +712,6 @@ do_arrive() {
     echo ""
     echo "--- Applying ---"
 
-    # Detect uplink type from default route device
     wan_dev=$(ip route show default 2>/dev/null | awk '{print $5; exit}')
     case "$wan_dev" in
         apcli*) uplink="repeater" ;;
@@ -806,9 +723,6 @@ do_arrive() {
     if [ "$(decide_mode "$dl_kbps")" = "off" ]; then
         do_off
     else
-        # A link type belongs to a place. Interactively, offer the last one as
-        # the default; without a tty assume ethernet rather than carry an ADSL
-        # profile to a hotel.
         linktype="ethernet"
         if [ "$uplink" = "ethernet" ] && [ -t 0 ]; then
             linktype=$(last_linktype)
@@ -844,8 +758,6 @@ do_boot() {
         off) do_off ;;
     esac
 }
-
-# --- main ---
 
 case "$1" in
     arrive)

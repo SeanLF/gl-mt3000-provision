@@ -1,7 +1,4 @@
 #!/usr/bin/env bats
-# Runs setup-link against command shims; no router involved. Covers the tier
-# and link-type maths, output parsing for both speed test backends, the
-# bufferbloat decision, and boot replay.
 
 setup() {
     TMP="$(mktemp -d)"
@@ -9,8 +6,6 @@ setup() {
     export SETUP_LINK_LOAD_DELAY=0.1
     export SETUP_LINK_STATE="$TMP/state" SETUP_LINK_SQM_INIT="$BATS_TEST_DIRNAME/shims/common/sqm-init" SETUP_LINK_TZDATA="$TMP/absent"
     : > "$UCI_STORE"
-    # Sections that exist on a stock router. sqm.eth0 deliberately absent:
-    # apply must create it (GL first-boot scripts can delete it).
     printf '%s\n' "sqm.eth1=queue" "sqm.eth1.enabled=0" "mtkhnat.global=mtkhnat" "mtkhnat.global.enable=1" \
         "wireless.mt798111=wifi-device" "wireless.mt798112=wifi-device" "wireless.mt798112.country=CA" \
         "network.wan=interface" "network.wan.mtu=1500" >> "$UCI_STORE"

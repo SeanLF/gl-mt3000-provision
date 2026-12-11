@@ -1,10 +1,4 @@
 #!/bin/bash
-# Provision a GL-MT3000 from stock firmware to fully configured state.
-# Source of truth for all router config. Idempotent -- safe to re-run.
-#
-# Usage:
-#   ./provision.sh              Full provision (SSH key must be on router)
-#   ./provision.sh --check      Dry-run: show what would change
 
 set -euo pipefail
 
@@ -22,28 +16,20 @@ ssh_cmd() {
     ssh "$ROUTER" "$1" 2>/dev/null
 }
 
-# Every drift goes through here so --check can exit non-zero when anything
-# needs fixing. A dry run that always exits 0 is not an instrument.
 FIXES=0
 UNRESOLVED=0
 fix() {
     echo "  FIX $*"
     FIXES=$((FIXES + 1))
 }
-# A FIX this script cannot or did not repair; apply mode exits 1 if any remain.
 unresolved() {
     echo "  $*" >&2
     UNRESOLVED=$((UNRESOLVED + 1))
 }
-# Remote mutation: a non-zero exit is reported and counted, never a silent abort.
 ssh_do() {
     ssh_cmd "$1" || unresolved "ERROR: remote command failed: $1"
 }
 
-# --- UCI desired state ---
-# format: package.key=value
-# DNS handled separately in apply_dns_settings() because the schema changed
-# between firmware 4.8.x (gl-dns) and 4.9.x (gl-dns-v2).
 UCI_SETTINGS="
 repeater.@main[0].auto=2
 repeater.@main[0].disabled=0
@@ -62,45 +48,13 @@ firewall.modem_syslog.proto=udp
 firewall.modem_syslog.dest_port=514
 firewall.modem_syslog.target=ACCEPT
 "
-# firewall.modem_syslog note:
-#   lets the modem (router mode, 192.168.0.1) send its log to modem-syslog on
-#   UDP 514. The wan zone rejects input by default; nothing else is admitted.
-# system note:
-#   logread is a RAM ring buffer, 64 KiB by default. A TP-Link AP on the LAN
-#   renews DHCP every 34 s (firmware bug, ignores lease time), which rolled the
-#   buffer over in ~1-2 h and lost outage evidence (found 2026-10-30).
-# gl_timer note:
-#   the UI's scheduled reboot was on at 03:00 daily (found 2026-10-25). Each
-#   one cost 6-10 min of WAN while the ISP DHCP lease came back.
-# firewall note:
-#   fw3 writes /proc/sys/net/ipv4/tcp_ecn from this option (default 0) on every
-#   firewall reload -- boot and each ifup -- after /etc/sysctl.d has run, so the
-#   tcp_ecn line in the sysctl file alone never held (found 2026-09-10).
-#   2 = ECN when the peer asks for it; pairs with CAKE.
-# repeater note:
-#   disabled=0 -- the web UI repeater off-toggle sets disabled=1, which stops
-#   the gl-repeater daemon entirely: no scanning, no ubus repeater API, and
-#   both the web UI join and 'setup-link wifi' silently break. auto=2 already
-#   keeps the daemon idle while ethernet WAN is up, so hard-disabling it is
-#   never useful.
-# kmwan note:
-#   wwan/tethering kept tracked (disabled=0 default) -- kmwan installs their
-#   default routes when active. Repeater (auto=2) decides WHEN to bring wwan
-#   up; kmwan decides HOW to route once it exists. Orthogonal layers.
-#   wan6/wwan6/tethering6 already disabled by firmware default.
-#   modem_1_1_2{,_6} disabled here -- MT3000 has no cellular slot, those are
-#   phantom interfaces inherited from the shared GL.iNet SDK config.
-#   Global sensitivity=10000 already drops ping rate 1s -> 10s for the rest.
 
-# --- WiFi .dat desired state ---
-# format: KEY=VALUE (applied to both b0 and b1)
 DAT_SETTINGS="
 AMSDU_NUM=8
 TWTSupport=0
 VOW_Airtime_Fairness_En=0
 BSSColorValue=1
 "
-# BssidNum omitted: mtk-wifi-configurator (compiled Lua) overwrites it from UCI interface count
 
 echo "=== Checking connectivity ==="
 if ! grep -q ok <<<"$(ssh_cmd "echo ok")"; then
@@ -116,9 +70,6 @@ fi
 echo "  Connected to $(ssh_cmd 'cat /proc/sys/kernel/hostname')"
 echo ""
 
-# --- Firmware version ---
-# Tested versions. Adding a new major (e.g. 4.10) without re-validating the
-# UCI schema risks silent no-ops on renamed packages.
 echo "=== Firmware Version ==="
 GLVERSION=$(ssh_cmd "cat /etc/glversion 2>/dev/null" | tr -d '\r\n') || true
 case "$GLVERSION" in
@@ -126,12 +77,8 @@ case "$GLVERSION" in
     "") echo "  WARN /etc/glversion missing; proceeding anyway" ;;
     *) echo "  WARN glversion $GLVERSION not in tested set (4.7/4.8/4.9/4.11). UCI schema may have shifted; review provision output before commit." ;;
 esac
-# Same API the download centre uses; newest RELEASE entry comes first.
 latest_fw=$(curl -s --max-time 5 'https://firmware-api.gl-inet.com/cloud-api/model/info?model=mt3000' 2>/dev/null |
     grep -o '"version":"[^"]*","stage":"RELEASE"' | head -1 | cut -d'"' -f4 || true)
-# Only nag when stable is actually newer (a beta ahead of stable is fine).
-# A beta shares its number with the stable that follows it (4.11.0 beta1 vs
-# 4.11.0 release3), so /etc/version.type decides the tie.
 GLTYPE=$(ssh_cmd "cat /etc/version.type 2>/dev/null" | tr -d '\r\n') || true
 if [ -n "$latest_fw" ] && [ -n "$GLVERSION" ] &&
     [ "$(printf '%s\n%s\n' "$GLVERSION" "$latest_fw" | sort -V | tail -1)" = "$latest_fw" ] &&
@@ -140,7 +87,6 @@ if [ -n "$latest_fw" ] && [ -n "$GLVERSION" ] &&
 fi
 echo ""
 
-# --- SSH key ---
 echo "=== SSH Key ==="
 PUBKEY_FILE="$HOME/.ssh/id_ed25519.pub"
 if [ -f "$PUBKEY_FILE" ]; then
@@ -159,7 +105,6 @@ else
 fi
 echo ""
 
-# --- UCI settings ---
 echo "=== UCI Settings ==="
 CHANGED_PACKAGES=""
 for line in $UCI_SETTINGS; do
@@ -196,7 +141,6 @@ if ! $CHECK_ONLY && [ -n "$CHANGED_PACKAGES" ]; then
                 echo "  Reloaded: gl_timer"
                 ;;
             system)
-                # restarting logd empties the ring buffer
                 ssh_do "/etc/init.d/log restart >/dev/null 2>&1"
                 echo "  Reloaded: log"
                 ;;
@@ -205,9 +149,6 @@ if ! $CHECK_ONLY && [ -n "$CHANGED_PACKAGES" ]; then
 fi
 echo ""
 
-# --- Repeater daemon ---
-# disabled=1 in UCI also means the daemon was stopped; flipping the key back
-# is not enough, the service must actually run for repeater join to work.
 echo "=== Repeater Daemon ==="
 if ssh_cmd "ubus -t 3 call repeater status >/dev/null 2>&1"; then
     echo "  OK  gl-repeater running"
@@ -224,7 +165,6 @@ else
 fi
 echo ""
 
-# --- WiFi .dat files ---
 echo "=== WiFi .dat Tuning ==="
 dat_changed=false
 for band in b0 b1; do
@@ -241,7 +181,6 @@ for band in b0 b1; do
         else
             fix "$key: ${current:-UNSET} -> $want"
             if ! $CHECK_ONLY; then
-                # sed on an absent key is a silent no-op; append instead.
                 if [ -n "$current" ]; then
                     ssh_do "sed -i 's/^${key}=.*/${key}=${want}/' $dat"
                 else
@@ -252,15 +191,12 @@ for band in b0 b1; do
         fi
     done
 done
-# The driver reads the .dat only at (re)load; without this the edit is inert
-# until the next reboot. Drops WiFi for a few seconds.
 if $dat_changed; then
     ssh_cmd "wifi reload" || true
     echo "  Reloaded: wifi (brief WiFi drop)"
 fi
 echo ""
 
-# --- Sysctl config ---
 echo "=== Sysctl Config ==="
 SYSCTL_FILE="/etc/sysctl.d/99-latency-tuning.conf"
 SYSCTL_CONTENT='# GL-MT3000 latency tuning
@@ -284,10 +220,6 @@ else
     fi
 fi
 
-# The file being right is not the same as the kernel agreeing: something later
-# in boot can rewrite a key (fw3 did exactly that to tcp_ecn). Compare live.
-# setup-link retunes tcp_rmem/tcp_wmem/tcp_limit_output_bytes per link tier,
-# so only the keys it leaves alone are checked here.
 SYSCTL_LIVE="
 net.ipv4.tcp_slow_start_after_idle=0
 net.ipv4.tcp_ecn=2
@@ -312,12 +244,6 @@ for line in $SYSCTL_LIVE; do
 done
 echo ""
 
-# --- DNS settings (encrypted DNS via NextDNS over TLS) ---
-# 4.8.x ships gl-dns with: mode/proto=DoT/dot_provider=1/nextdns_id
-# 4.9.x ships gl-dns-v2 with: mode/proto=dot/provider=nextdns/nextdns_id
-# (4.9 includes a /etc/uci-defaults/99-dns migration that auto-translates old
-# values on first boot and deletes /etc/config/gl-dns. We still write the
-# new schema directly when running on 4.9+ so a clean reflash also works.)
 echo "=== DNS (NextDNS-over-TLS) ==="
 if ssh_cmd "test -f /etc/config/gl-dns-v2"; then
     DNS_PKG=gl-dns-v2
@@ -331,9 +257,6 @@ else
 fi
 echo "  Using package: $DNS_PKG"
 
-# dnsmasq cache only matters on the 4.8 stack (dnsmasq -> stubby). From 4.9 the
-# forwarder behind dnsmasq keeps its own cache and the firmware strips the
-# dnsmasq cachesize key on every boot (seen on 4.11.0), so do not fight it.
 if [ "$DNS_PKG" = "gl-dns" ]; then
     current=$(ssh_cmd "uci -q get dhcp.@dnsmasq[0].cachesize" || echo "UNSET")
     if [ "$current" = "1000" ]; then
@@ -386,7 +309,6 @@ if ! $CHECK_ONLY && $dns_changed; then
 fi
 echo ""
 
-# --- setup-link script ---
 echo "=== setup-link Script ==="
 LOCAL_SCRIPT="$SCRIPT_DIR/setup-link"
 if [ -f "$LOCAL_SCRIPT" ]; then
@@ -408,7 +330,6 @@ else
 fi
 echo ""
 
-# --- setup-link init script (boot persistence) ---
 echo "=== setup-link Boot Service ==="
 INIT_SCRIPT="/etc/init.d/setup-link"
 INIT_CONTENT='#!/bin/sh /etc/rc.common
@@ -437,13 +358,6 @@ else
 fi
 echo ""
 
-# --- line-log (timestamped dropout evidence) ---
-# WAN ifup/ifdown via hotplug and the modem's event log via cron, appended to
-# /etc/line-log/events.log on flash. The modem login stays out of this repo:
-# pass MODEM_USER and MODEM_PASS. the modem (since 2026-11-14):
-# both blank, MODEM_USER= MODEM_PASS=, and the modem in router mode (its
-# DOCSIS log is hidden in bridge mode). the modem: MODEM_USER unset ('user'),
-# MODEM_PASS = sticker password.
 echo "=== line-log ==="
 LOCAL_LINELOG="$SCRIPT_DIR/line-log"
 local_hash=$(md5 -r "$LOCAL_LINELOG" | cut -d' ' -f1)
@@ -456,7 +370,6 @@ else
         scp -O "$LOCAL_LINELOG" "$ROUTER:/usr/bin/line-log" 2>/dev/null && ssh_do "chmod +x /usr/bin/line-log" && echo "  Deployed"
     fi
 fi
-# lua-eco is GL's library, not ours; a firmware that drops it breaks login.
 if ! $CHECK_ONLY || [ "$local_hash" = "$remote_hash" ]; then
     ssh_cmd "line-log selftest" >/dev/null || unresolved "ERROR: line-log selftest failed (eco.hash missing from this firmware?)"
 fi
@@ -476,7 +389,6 @@ else
     fix "modem poll missing from crontab"
     $CHECK_ONLY || { ssh_do "echo '$CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron enable && /etc/init.d/cron restart" && echo "  Added"; }
 fi
-# flock: a probe that acts runs ~90 s, longer than the cron interval.
 PROBE_CRON_LINE="* * * * * flock -n /tmp/line-log.probe.lock /usr/bin/line-log probe"
 if ssh_cmd "grep -qxF '$PROBE_CRON_LINE' /etc/crontabs/root"; then
     echo "  OK  internet probe in crontab"
@@ -484,7 +396,6 @@ else
     fix "internet probe missing from crontab"
     $CHECK_ONLY || { ssh_do "echo '$PROBE_CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron restart" && echo "  Added"; }
 fi
-# ${VAR+x}, not -n: the the modem's blank password is set-but-empty.
 if [ -n "${MODEM_PASS+x}" ]; then
     want_user="${MODEM_USER-user}"
     have_user=$(ssh_cmd "cat /etc/line-log/modem.user 2>/dev/null || echo user" || true)
@@ -506,9 +417,6 @@ else
     $CHECK_ONLY || unresolved "re-run with MODEM_USER=<user> MODEM_PASS=<password> (the modem: both empty) to enable modem polling"
 fi
 ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_USER/MODEM_PASS"
-# modem-syslog: the modem's log messages as they happen, so a crash keeps
-# its last words (the modem wipes its own log on restart). 'line-log modem'
-# points the modem at us; the firewall rule above admits it.
 LOCAL_MSYSLOG="$SCRIPT_DIR/modem-syslog"
 local_hash=$(md5 -r "$LOCAL_MSYSLOG" | cut -d' ' -f1)
 remote_hash=$(ssh_cmd "md5sum /usr/bin/modem-syslog" | cut -d' ' -f1 || true)
@@ -550,10 +458,6 @@ else
     fix "modem-syslog not listening on UDP 514"
     $CHECK_ONLY || { ssh_do "$MSYSLOG_INIT restart" && echo "  Restarted"; }
 fi
-# Heartbeat to healthchecks.io: an email ~2 min into a dropout. The check is
-# 'gl-mt3000 line' in seanfloyd-infra (tofu/healthchecks.tf); its ping URL is
-# a secret, so pass it as HC_URL like MODEM_PASS. flock: a ping that retries
-# through an outage can outlast the minute.
 HB_CRON_LINE="* * * * * flock -n /tmp/line-log.hb.lock /usr/bin/line-log heartbeat"
 if ssh_cmd "grep -qxF '$HB_CRON_LINE' /etc/crontabs/root"; then
     echo "  OK  heartbeat in crontab"
@@ -576,7 +480,6 @@ else
 fi
 echo ""
 
-# --- README ---
 echo "=== README ==="
 LOCAL_README="$SCRIPT_DIR/README-config.txt"
 if [ -f "$LOCAL_README" ]; then
@@ -596,11 +499,6 @@ else
 fi
 echo ""
 
-# --- Router extras ---
-# Things setup-link needs that are not in the GL image and vanish on a flash:
-# the Ookla CLI (copied by hand, no package) and luci-base, whose tzdata.lua
-# gives 'setup-link timezone' its IANA -> POSIX map. sqm-scripts and
-# kmod-sched-cake are user-installed on 4.8.x but ship in the image from 4.9.0.
 echo "=== Router Extras ==="
 if ssh_cmd "test -x /usr/bin/gl_speedtest"; then
     echo "  OK  gl_speedtest present (4.11+ Cloudflare test; Ookla CLI is the optional fallback)"
@@ -627,9 +525,6 @@ else
     fi
 fi
 
-# opkg packages we want on the router. A flash drops them; re-provisioning
-# puts them back. Keep this list short: tcpdump and mtr are the two tools that
-# have earned their place debugging hotel links.
 OPKG_PKGS="tcpdump mtr"
 pkg_missing=""
 for pk in $OPKG_PKGS; do
@@ -644,11 +539,6 @@ else
     fi
 fi
 
-# GL's first-boot SQM script (4.9.0 rewrites, 4.11.0 deletes) acts on
-# sqm.@queue[0] without checking what it is. Keep the stock disabled eth1
-# stanza in slot 0 so setup-link's eth0 queue is never the one it touches.
-# The hazard is setup-link's own queue sitting in slot 0; anything else there
-# (the named eth1 stanza, or the anonymous one 4.11 recreates) is fine.
 first_name=$(ssh_cmd "uci -q show sqm.@queue[0] | head -1 | cut -d= -f1 | cut -d. -f2" | tr -d '\r' || true)
 first_if=$(ssh_cmd "uci -q get sqm.@queue[0].interface" | tr -d '\r' || true)
 if [ -z "$first_name" ]; then
@@ -664,11 +554,6 @@ else
 fi
 echo ""
 
-# --- Sysupgrade keep list ---
-# sysupgrade keeps /etc/config and a fixed list; everything else on the overlay
-# is gone after a flash. /etc/sysupgrade.conf is itself on the keep list, and
-# any path in it rides along in the config backup. Verified on the 4.8.1 ->
-# 4.11.0 flash: setup-link, its boot state and the Ookla binary all vanished.
 echo "=== Sysupgrade Keep List ==="
 KEEP_PATHS="/usr/bin/setup-link /etc/init.d/setup-link /etc/rc.d/S99setup-link /etc/setup-link.last /etc/sysctl.d/99-latency-tuning.conf /usr/bin/speedtest /root/README-config.txt /usr/bin/line-log /etc/hotplug.d/iface/90-line-log /etc/line-log/ /etc/crontabs/root /usr/bin/modem-syslog /etc/init.d/modem-syslog /etc/rc.d/S95modem-syslog"
 keep_missing=""
@@ -680,7 +565,6 @@ if [ -z "$keep_missing" ]; then
 else
     fix "/etc/sysupgrade.conf missing:$keep_missing"
     if ! $CHECK_ONLY; then
-        # Ensure the file ends in a newline first, or the first path glues onto the last line.
         ssh_do "[ ! -s /etc/sysupgrade.conf ] || [ -z \"\$(tail -c1 /etc/sysupgrade.conf)\" ] || echo >> /etc/sysupgrade.conf"
         for kp in $keep_missing; do ssh_do "echo '$kp' >> /etc/sysupgrade.conf"; done
         echo "  Added"
@@ -688,12 +572,6 @@ else
 fi
 echo ""
 
-# --- Tailscale ---
-# GL's in-UI updater writes a new daemon to /usr/sbin/tailscaled and its CLI to
-# /usr/bin/tailscale, but leaves any older /usr/sbin/tailscale in place, which
-# shadows the new CLI on PATH and is the binary /usr/bin/gl_tailscale calls.
-# gl_tailscale also runs 'tailscale up --reset' on every reload, so flags passed
-# by hand (exit node, routes) never survive: set those in the web UI.
 echo "=== Tailscale ==="
 if ssh_cmd "which tailscaled >/dev/null 2>&1"; then
     daemon_ver=$(ssh_cmd "tailscaled --version 2>/dev/null | head -1" | tr -d '\r' || true)
@@ -738,7 +616,6 @@ else
 fi
 echo ""
 
-# --- Summary ---
 if $CHECK_ONLY; then
     if [ "$FIXES" -gt 0 ]; then
         echo "=== Dry run: $FIXES item(s) need fixing. Run without --check to apply. ==="

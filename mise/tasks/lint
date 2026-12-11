@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="shellcheck + shfmt on the shell scripts, luac syntax check on line-log"
+set -euo pipefail
+shellcheck -S warning provision.sh setup-link mise/tasks/*
+shfmt -d -i 4 -ci provision.sh setup-link mise/tasks/*
+luac -p line-log modem-syslog

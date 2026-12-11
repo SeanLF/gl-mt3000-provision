@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="bats suite: setup-link against command shims, no router needed"
+set -euo pipefail
+bats tests/
