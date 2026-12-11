@@ -81,7 +81,10 @@ def repeater_daemon():
 
 @operation()
 def modem_syslog_listening():
-    output = (host.get_fact(Command, "netstat -lnu 2>/dev/null | grep -q ':514 '; echo $?") or "1\n").splitlines()
+    probe = "for i in 1 2 3 4 5; do netstat -lnu 2>/dev/null | grep -q ':514 ' && break; sleep 1; done"
+    output = (
+        host.get_fact(Command, f"{probe}; netstat -lnu 2>/dev/null | grep -q ':514 '; echo $?") or "1\n"
+    ).splitlines()
     if output[-1].strip() == "0":
         host.noop("modem-syslog listening on UDP 514")
         return
