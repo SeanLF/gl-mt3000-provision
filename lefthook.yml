@@ -1,10 +1,9 @@
 pre-commit:
   commands:
     lint:
-      glob: "{router/setup-link,router/modem-syslog,router/init.d/*,router/hotplug.d/*,router/sysctl.d/*,src/**,spec/**,mise/tasks/*,deploy/**/*.py}"
       run: mise run lint
     test:
-      glob: "{router/setup-link,src/**,spec/**,tests/**,deploy/**}"
+      exclude: ["docs/**", "*.md", "README-config.txt", ".gitignore"]
       run: mise run test
     comments:
       run: mise run comments
