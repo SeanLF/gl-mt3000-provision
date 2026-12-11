@@ -7,8 +7,8 @@ eval "$(luarocks --tree lua_modules path)"
 router=${ROUTER:-192.168.8.1}
 [[ $router == *@* ]] || router=root@$router
 {
-    ssh "$router" cat /etc/line-log/events.log
-    ssh "$router" cat /etc/line-log/events.jsonl | LUA_PATH="$PWD/src/line-log/?.lua;${LUA_PATH:-};;" lua src/line-log/main.lua show
+    ssh "$router" 'cat /etc/line-log/events.log 2>/dev/null || true'
+    ssh "$router" 'cat /etc/line-log/events.jsonl 2>/dev/null || true' | LUA_PATH="$PWD/src/line-log/?.lua;${LUA_PATH:-};;" lua src/line-log/main.lua show
 } | awk -v s="$since" '$1 < s { next }
     / modem-log / && /CM-STATUS|DHCP RENEW WARNING/ { next }
     / loss / { n = 0; big = 0
