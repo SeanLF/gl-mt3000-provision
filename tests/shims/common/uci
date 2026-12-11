@@ -1,5 +1,4 @@
 #!/bin/sh
-# Test double for uci: key=value lines in $UCI_STORE. Enough for setup-link.
 S="${UCI_STORE:?UCI_STORE unset}"
 q=0
 [ "$1" = "-q" ] && { q=1; shift; }
@@ -11,7 +10,6 @@ case "$1" in
         exit 1 ;;
     set)
         k="${2%%=*}"; v="${2#*=}"
-        # pkg.section.option needs the section to exist, like real uci.
         case "$k" in
             *.*.*) sect="${k%.*}"; grep -q "^$sect=" "$S" || { echo "uci: Invalid argument" >&2; exit 1; } ;;
         esac

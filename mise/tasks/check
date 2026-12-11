@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="Dry-run provisioning against the router (exit 1 if anything would change)"
+set -euo pipefail
+./provision.sh --check

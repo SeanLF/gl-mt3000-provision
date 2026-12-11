@@ -1,0 +1,14 @@
+- id: timeout-read-as-wrong-password
+  mistake: "The modem poller treated a login timeout as a rejected password and locked itself out, so polling was dead for 18 days."
+  seen: [2026-10-25]
+- id: probe-run-without-flock
+  mistake: "Running line-log probe by hand without the cron's flock raced it for the same temp files and logged fake 22/22 loss."
+  seen: [2026-11-14]
+- id: history-in-code-comments
+  mistake: "Incident history and dated reasoning lived in code comments instead of docs."
+  seen: [2026-12-11]
+  check: mise run comments
+- id: grep-q-under-pipefail
+  mistake: "cmd | grep -q under pipefail can fail a passing check when grep exits early and SIGPIPEs cmd."
+  seen: [2026-12-11]
+  check: mise run lint

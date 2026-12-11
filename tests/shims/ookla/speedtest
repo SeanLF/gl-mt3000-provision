@@ -1,5 +1,4 @@
 #!/bin/sh
-# Ookla CLI JSON, bandwidth in bytes/s.
 [ -n "${FAKE_DL:-}" ] || exit 1
 sleep 0.4
 dl=$(echo "$FAKE_DL" | awk '{ printf "%d", $1 * 125000 }'); ul=$(echo "$FAKE_UL" | awk '{ printf "%d", $1 * 125000 }')

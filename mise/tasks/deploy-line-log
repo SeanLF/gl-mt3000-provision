@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Copy line-log to the router alone (apply also resets drifted router settings)"
+set -euo pipefail
+r=${ROUTER:-root@192.168.8.1}
+scp -O -q line-log "$r:/usr/bin/line-log"
+ssh "$r" 'chmod +x /usr/bin/line-log && line-log selftest >/dev/null && md5sum /usr/bin/line-log'
+md5 -q line-log
