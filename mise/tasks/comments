@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+#MISE description="Fail on any code comment that is not a tool directive"
+set -euo pipefail
+lua=(line-log modem-syslog)
+other=(provision.sh setup-link mise.toml lefthook.yml tests/*.bats tests/shims/*/* mise/tasks/*)
+directive='^[^:]+:1:#!|^[^:]+:[0-9]+:\s*#(MISE|USAGE) |^[^:]+:[0-9]+:\s*# shellcheck '
+found=$(
+    {
+        grep -nE '^\s*--|\s--\s' "${lua[@]}" || true
+        grep -nE '^\s*#|\s#(\s|$)' "${other[@]}" || true
+    } | grep -vE "$directive" || true
+)
+if [ -n "$found" ]; then
+    printf '%s\n' "$found"
+    echo "comments: $(wc -l <<<"$found" | tr -d ' ') non-directive comment line(s)" >&2
+    exit 1
+fi
