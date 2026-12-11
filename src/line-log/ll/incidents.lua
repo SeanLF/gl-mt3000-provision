@@ -161,6 +161,51 @@ local function loss_above_bar(ev)
     return n >= 3 or big
 end
 
+local function loss_evidence_parts(ev)
+    local parts = {}
+    if is_isp_core(ev) then
+        parts[#parts + 1] = "every far host lost at least half, gateways at most a quarter"
+    else
+        if is_line_loss(ev) then parts[#parts + 1] = "isp-gw and every far host lost at least a quarter" end
+        if is_shared_loss(ev) then parts[#parts + 1] = "modem, isp-gw and every far host each lost at least 2 pings" end
+    end
+    if #parts == 0 then
+        local bits = {}
+        for _, h in ipairs(ev.hosts or {}) do
+            bits[#bits + 1] = string.format("%s %s/%s", h.role or "far", h.lost or "?", h.sent or "?")
+        end
+        parts[#parts + 1] = "loss " .. table.concat(bits, ", ")
+    end
+    return parts
+end
+
+local function attach_loss_evidence(inc, ev)
+    for _, p in ipairs(loss_evidence_parts(ev)) do
+        local dup = false
+        for _, q in ipairs(inc.parts) do if q == p then dup = true end end
+        if not dup then inc.parts[#inc.parts + 1] = p end
+    end
+end
+
+local function take_following_losses(wrappers, consumed, anchor_e)
+    local taken = {}
+    if not anchor_e then return taken end
+    for _, x in ipairs(wrappers) do
+        if x.ev.kind == "loss" and not consumed[x] and x.epoch >= anchor_e and x.epoch <= anchor_e + 60 then
+            consumed[x] = true
+            taken[#taken + 1] = x
+        end
+    end
+    return taken
+end
+
+local function consume_following_losses(wrappers, consumed, inc, anchor_e)
+    if not inc then return end
+    for _, x in ipairs(take_following_losses(wrappers, consumed, anchor_e)) do
+        attach_loss_evidence(inc, x.ev)
+    end
+end
+
 local function modem_log_is_line(ev)
     local s = (ev.text or ""):lower()
     if s:find("loss%-of%-sync", 1, false) or s:find("loss of sync", 1, false) then return true end
@@ -177,7 +222,9 @@ end
 
 local function add_incident(list, cls, start_t, start_e, end_t, end_e, parts)
     if not start_e or not end_e then return end
-    list[#list + 1] = { cls = cls, start_t = start_t, start_e = start_e, end_t = end_t, end_e = end_e, parts = parts }
+    local inc = { cls = cls, start_t = start_t, start_e = start_e, end_t = end_t, end_e = end_e, parts = parts }
+    list[#list + 1] = inc
+    return inc
 end
 
 local finish
@@ -304,7 +351,8 @@ function M.project(input, since)
             if end_w then end_t, end_e = end_w.ev.t, end_w.epoch end
             local parts = { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") }
             if loss_w then parts[#parts + 1] = "modem lost all pings" end
-            add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e, parts)
+            local inc = add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e, parts)
+            consume_following_losses(wrappers, consumed, inc, end_e)
             consumed[w] = true
         end
     end
@@ -315,10 +363,11 @@ function M.project(input, since)
                     return x.ev.kind == "wan" and x.ev.action == "ifdown" and not consumed[x]
                 end, w.epoch, w.epoch + 120)
                 if down then
-                    add_incident(incidents, "modem-crash", w.ev.t, w.epoch, down.ev.t, down.epoch,
+                    local inc = add_incident(incidents, "modem-crash", w.ev.t, w.epoch, down.ev.t, down.epoch,
                         { string.format("modem lost all pings; wan ifdown after %s", M.format_duration(down.epoch - w.epoch)) })
                     consumed[w] = true
                     consumed[down] = true
+                    consume_following_losses(wrappers, consumed, inc, down.epoch)
                 end
             end
         end
@@ -405,13 +454,17 @@ finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
                     if be >= w.epoch - 300 and be <= up.epoch + 300 then has_boot = true end
                 end
                 if not has_boot then
-                    add_incident(incidents, "modem-lan-flap", w.ev.t, w.epoch, up.ev.t, up.epoch,
+                    local inc = add_incident(incidents, "modem-lan-flap", w.ev.t, w.epoch, up.ev.t, up.epoch,
                         { string.format("wan ifdown then ifup after %s", M.format_duration(up.epoch - w.epoch)) })
                     consumed[w] = true
                     consumed[up] = true
+                    consume_following_losses(wrappers, consumed, inc, up.epoch)
                 end
             end
         end
+    end
+    for _, pair in ipairs(recovery or {}) do
+        pair.following = take_following_losses(wrappers, consumed, pair.up.epoch)
     end
     local by_minute = {}
     local minutes = {}
@@ -502,6 +555,7 @@ finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
             local dup = false
             for _, p in ipairs(best.parts) do if p == note then dup = true end end
             if not dup then best.parts[#best.parts + 1] = note end
+            for _, lw in ipairs(pair.following or {}) do attach_loss_evidence(best, lw.ev) end
         end
     end
     table.sort(incidents, function(a, b)
