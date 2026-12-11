@@ -120,32 +120,35 @@ local function modem_time_of(raw)
 end
 
 local function log_key(mtime, id, level, text)
-    return table.concat({ mtime or "", tostring(id or ""), tostring(level or ""), (text or ""):gsub("\n", " ") }, "\0")
+    return table.concat({ mtime or "", tostring(id or ""), tostring(level or ""), ((text or ""):gsub("\n", " ")) }, "\0")
+end
+
+local function bare_firmware(value)
+    if not value then return nil end
+    return value:match("^(%S+)")
 end
 
 function M.plan_entries(obs)
     local seen, last_boot, last_fw = {}, nil, nil
-    for _, ev in ipairs(obs.events or {}) do
-        if ev.kind == "modem-log" then
-            seen[log_key(ev.modem_time, ev.id, ev.level, ev.text)] = true
-        elseif ev.kind == "modem-boot" and ev.boot_epoch then
-            last_boot = ev.boot_epoch
-        elseif ev.kind == "modem-firmware" and ev.firmware then
-            last_fw = ev.firmware
-        end
-    end
     for line in (obs.events_text or ""):gmatch("[^\n]+") do
         local mtime, id, level, text = line:match("^%S+ modem%-log %[(.-)%] (%S+) lvl(%S+) (.*)$")
         if mtime then seen[log_key(mtime, id, level, text)] = true end
         last_boot = tonumber(line:match("^%S+ modem%-boot (%d+)")) or last_boot
         last_fw = line:match("^%S+ modem%-firmware (%S+)") or last_fw
     end
+    for _, ev in ipairs(obs.events or {}) do
+        if ev.kind == "modem-log" then
+            seen[log_key(ev.modem_time, ev.id, ev.level, ev.text)] = true
+        elseif ev.kind == "modem-boot" and ev.boot_epoch then
+            last_boot = ev.boot_epoch
+        elseif ev.kind == "modem-firmware" and ev.firmware then
+            last_fw = bare_firmware(ev.firmware) or last_fw
+        end
+    end
     local planned = {}
     local fw = obs.firmware
     if fw and fw ~= "" and fw ~= "NA" and fw ~= last_fw then
-        local value = fw
-        if last_fw then value = fw .. " (was " .. last_fw .. ")" end
-        planned[#planned + 1] = { kind = "modem-firmware", firmware = value }
+        planned[#planned + 1] = { kind = "modem-firmware", firmware = fw, was = last_fw }
     end
     if obs.boot then
         if not last_boot or math.abs(obs.boot - tonumber(last_boot)) > 120 then
@@ -164,6 +167,25 @@ function M.plan_entries(obs)
         end
     end
     return planned
+end
+
+function M.poll_reachability()
+    local down_flag = sys.tmp .. "/line-log.modem-down"
+    local state = { phase = "init", down = sys.read_file(down_flag) ~= nil }
+    local _, actions = M.step(state, { salts = nil, err = "no response" })
+    for _, a in ipairs(actions) do
+        if a.type == "log" then
+            local ev = {}
+            for k, v in pairs(a) do
+                if k ~= "type" then ev[k] = v end
+            end
+            events.append(ev)
+        elseif a.type == "create_down" then
+            sys.write_file(down_flag, "")
+        elseif a.type == "clear_down" then
+            sys.remove(down_flag)
+        end
+    end
 end
 
 function M.poll(modem_host)

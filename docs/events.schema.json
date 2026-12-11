@@ -319,6 +319,10 @@
         "firmware": {
           "type": "string",
           "minLength": 1
+        },
+        "was": {
+          "type": "string",
+          "minLength": 1
         }
       }
     },

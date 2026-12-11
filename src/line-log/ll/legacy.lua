@@ -53,13 +53,13 @@ local function word_answers(word)
 end
 
 local function host_or_nil(token)
-    if token == "-" or token == "?" then return nil end
+    if token == nil or token == "" or token == "-" or token == "?" then return nil end
     return token
 end
 
 local function parse_internet_down(t, rest)
     local since, gw, gwa, modem, ma, route = rest:match(
-        "^since (%S+); link up, lease up; gateway (%S+) (%a+); modem (%S+) (%a+); route: (.*)$")
+        "^since (%S+); link up, lease up; gateway (%S*) (%a+); modem (%S*) (%a+); route: (.*)$")
     if not since then return nil end
     return {
         t = t, kind = "internet-down", since = since,
@@ -116,6 +116,8 @@ function M.parse_line(line)
         if not epoch then return fallback(t, line) end
         return { t = t, kind = "modem-boot", boot_epoch = tonumber(epoch), uptime_s = tonumber(uptime) }
     elseif kind == "modem-firmware" then
+        local fw, was = rest:match("^(%S+)%s+%(was (%S+)%)$")
+        if fw then return { t = t, kind = "modem-firmware", firmware = fw, was = was } end
         return { t = t, kind = "modem-firmware", firmware = rest }
     elseif msg_kinds[kind] then
         return { t = t, kind = kind, msg = rest }

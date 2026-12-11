@@ -138,6 +138,7 @@ function M.format(ev)
         rest = string.format("%s uptime=%s", ev.boot_epoch or "?", ev.uptime_s or "?")
     elseif kind == "modem-firmware" then
         rest = ev.firmware or ""
+        if ev.was then rest = rest .. " (was " .. ev.was .. ")" end
     elseif kind == "legacy" then
         rest = ev.text or ""
     else

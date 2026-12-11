@@ -65,6 +65,15 @@ function M.modem_address()
     return nil
 end
 
+function M.modem_gate_state()
+    local gw, expected = gateway_and_expected()
+    if not gw then return "unknown", nil end
+    local actual = M.gateway_mac(gw)
+    if actual == nil then return "no-lladdr", gw end
+    if M.mac_matches(expected, actual) then return "match", gw end
+    return "different", gw
+end
+
 function M.ping_modem_address()
     local gw, expected = gateway_and_expected()
     if not gw then return nil end

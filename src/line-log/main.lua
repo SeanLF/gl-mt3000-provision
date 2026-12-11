@@ -10,8 +10,12 @@ if cmd ~= "outages" then sys.execute("mkdir -p " .. sys.q(sys.dir)) end
 if cmd == "wan" then
     events.append({ kind = "wan", action = arg[2] or "?" })
 elseif cmd == "modem" then
-    local modem_host = net.modem_address()
-    if modem_host then modem.poll(modem_host) end
+    local gate, gw = net.modem_gate_state()
+    if gate == "match" then
+        modem.poll(gw)
+    elseif gate == "no-lladdr" then
+        modem.poll_reachability()
+    end
 elseif cmd == "probe" then
     probe.run(net.ping_modem_address())
 elseif cmd == "heartbeat" then

@@ -33,7 +33,7 @@ describe("incidents modem-crash", function()
 
     it("classifies a modem-boot event", function()
         local lines = incidents.project({
-            { t = T("03:00:00"), kind = "modem-boot", boot_epoch = 1767326400, uptime_s = 60 },
+            { t = T("03:00:00"), kind = "modem-boot", boot_epoch = 1767322800, uptime_s = 60 },
         })
         assert.are.equal(1, #lines)
         assert.truthy(has(lines, "modem-crash"))
@@ -104,7 +104,7 @@ describe("incidents modem-lan-flap", function()
         local lines = incidents.project({
             { t = T("03:00:00"), kind = "wan", action = "ifdown" },
             { t = T("03:00:20"), kind = "wan", action = "ifup" },
-            { t = T("03:02:00"), kind = "modem-boot", boot_epoch = 1767326400, uptime_s = 60 },
+            { t = T("03:02:00"), kind = "modem-boot", boot_epoch = 1767322920, uptime_s = 60 },
         })
         assert.is_false(has(lines, "modem-lan-flap"))
         assert.truthy(has(lines, "modem-crash"))
@@ -227,5 +227,100 @@ describe("incidents mixed legacy and JSON input", function()
         local flap_at = joined(lines):find("modem-lan-flap", 1, true)
         local line_at = joined(lines):find(" line ", 1, true)
         assert.truthy(flap_at < line_at)
+    end)
+end)
+
+describe("incidents modem-crash boot window", function()
+    setup(function() fake.reset() end)
+
+    it("starts at boot_epoch and ends at the ifup inside the window around it", function()
+        local lines = incidents.project({
+            { t = T("03:57:00"), kind = "wan", action = "ifdown" },
+            { t = T("03:59:00"), kind = "wan", action = "ifup" },
+            { t = T("04:00:00"), kind = "modem-boot", boot_epoch = 1767326280, uptime_s = 120 },
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, T("03:58:00") .. " " .. T("03:59:00") .. " 1m modem-crash"))
+    end)
+
+    it("ignores a wan ifup outside the window around boot_epoch", function()
+        local lines = incidents.project({
+            { t = T("04:30:00"), kind = "wan", action = "ifup" },
+            { t = T("04:00:00"), kind = "modem-boot", boot_epoch = 1767326400, uptime_s = 120 },
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, T("04:00:00") .. " " .. T("04:00:00") .. " 0s modem-crash"))
+    end)
+end)
+
+local function down_ev(time, since)
+    return { t = T(time), kind = "internet-down", since = T(since), gateway = "203.0.113.1",
+        gateway_answers = false, modem = "192.168.0.1", modem_answers = false, route = "default via 203.0.113.1 dev eth0" }
+end
+
+local function action_ev(time)
+    return { t = T(time), kind = "internet-action", action = "ifup wan" }
+end
+
+local function back_ev(time, since, after_s)
+    return { t = T(time), kind = "internet", state = "back", since = T(since), after_s = after_s, action = "ifup wan" }
+end
+
+describe("incidents lease-stuck pairing", function()
+    setup(function() fake.reset() end)
+
+    it("does not pair across a still-down", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            { t = T("03:01:35"), kind = "internet", state = "still-down", since = T("02:58:00"), after_s = 90, action = "ifup wan" },
+            back_ev("03:02:00", "02:58:00", 115),
+        })
+        assert.is_false(has(lines, "lease-stuck"))
+    end)
+
+    it("pairs only with the back and action before the next internet-down", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            down_ev("03:05:00", "03:03:00"),
+            action_ev("03:05:05"),
+            back_ev("03:06:00", "03:03:00", 50),
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, T("03:03:00") .. " " .. T("03:06:00") .. " 3m lease-stuck"))
+    end)
+
+    it("does not pair with a back more than 120 s after the action", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            back_ev("03:03:00", "02:58:00", 175),
+        })
+        assert.is_false(has(lines, "lease-stuck"))
+    end)
+end)
+
+describe("incidents modem-log epoch", function()
+    setup(function() fake.reset() end)
+
+    it("takes a modem-log epoch from modem_time rather than the poll time", function()
+        local lines = incidents.project({
+            { t = T("03:10:00"), kind = "modem-log", modem_time = "2026-01-02 03:00:00 UTC",
+                id = "4", level = "5", text = "T3 time-out occurred while sending" },
+            loss("03:01:00", hosts(0, 6, 6, 6)),
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, T("03:00:00") .. " " .. T("03:01:00") .. " 1m line"))
+        assert.truthy(has(lines, "modem-log: T3 time-out"))
+    end)
+
+    it("falls back to t when modem_time does not parse", function()
+        local lines = incidents.project({
+            { t = T("03:00:00"), kind = "modem-log", modem_time = "unknown",
+                id = "4", level = "5", text = "Loss of Sync occurred" },
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, T("03:00:00") .. " " .. T("03:00:00") .. " 0s line"))
     end)
 end)

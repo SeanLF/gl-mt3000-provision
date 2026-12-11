@@ -47,6 +47,14 @@ describe("legacy.parse_line", function()
         }, ev)
     end)
 
+    it("parses internet-down lines with empty gateway and modem hosts", function()
+        local ev = legacy.parse_line(T .. " internet-down since 2026-01-02T03:02:00+0000; link up, lease up; gateway  silent; modem  silent; route: default via 203.0.113.1 dev eth0")
+        assert.are.same({
+            t = T, kind = "internet-down", since = "2026-01-02T03:02:00+0000",
+            gateway_answers = false, modem_answers = false, route = "default via 203.0.113.1 dev eth0",
+        }, ev)
+    end)
+
     it("parses internet back and still-down lines", function()
         assert.are.same({ t = T, kind = "internet", state = "back", since = "2026-01-02T03:02:00+0000" },
             legacy.parse_line(T .. " internet back (down since 2026-01-02T03:02:00+0000)"))
@@ -61,7 +69,7 @@ describe("legacy.parse_line", function()
             legacy.parse_line(T .. " modem-log [2026-01-02 03:04:05 UTC] 7 lvl5 synthetic entry"))
         assert.are.same({ t = T, kind = "modem-boot", boot_epoch = 1700000000, uptime_s = 60 },
             legacy.parse_line(T .. " modem-boot 1700000000 (2023-11-14T22:13+0000) uptime=60"))
-        assert.are.same({ t = T, kind = "modem-firmware", firmware = "fw9 (was fw8)" },
+        assert.are.same({ t = T, kind = "modem-firmware", firmware = "fw9", was = "fw8" },
             legacy.parse_line(T .. " modem-firmware fw9 (was fw8)"))
     end)
 

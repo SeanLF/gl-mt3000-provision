@@ -222,13 +222,22 @@ write_modem_login() {
     [ ! -e "$FAKE_DIR/curl.log" ]
 }
 
-@test "modem: polling does nothing when there is no neighbour entry" {
+@test "modem: a missing neighbour lladdr logs unreachable without a login, then reachable on recovery" {
     write_modem_login
     touch "$FAKE_DIR/neigh-empty"
     run_ll modem
     [ "$status" -eq 0 ]
-    [ ! -s "$EVENTS" ]
+    grep -q '"kind":"modem-unreachable"' "$EVENTS"
+    [ -e "$LINE_LOG_TMP/line-log.modem-down" ]
     [ ! -e "$FAKE_DIR/curl.log" ]
+    run_ll modem
+    [ "$status" -eq 0 ]
+    [ "$(grep -c '"kind":"modem-unreachable"' "$EVENTS" || true)" -eq 1 ]
+    rm "$FAKE_DIR/neigh-empty"
+    run_ll modem
+    [ "$status" -eq 0 ]
+    grep -q '"kind":"modem-reachable"' "$EVENTS"
+    [ ! -e "$LINE_LOG_TMP/line-log.modem-down" ]
 }
 
 @test "heartbeat: sends only events past the offset and advances the offset only on success" {

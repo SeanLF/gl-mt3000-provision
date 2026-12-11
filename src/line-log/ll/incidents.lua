@@ -16,7 +16,7 @@ end
 
 function M.parse_epoch(t)
     if type(t) ~= "string" then return nil end
-    local y, mo, d, h, mi, s, rest = t:match("^(%d+)%-(%d+)%-(%d+)T(%d+):(%d+):(%d+)(.*)$")
+    local y, mo, d, h, mi, s, rest = t:match("^(%d+)%-(%d+)%-(%d+)[T ](%d+):(%d+):(%d+)(.*)$")
     if not y then
         local yy, mm, dd = t:match("^(%d+)%-(%d+)%-(%d+)$")
         if not yy then return nil end
@@ -30,6 +30,37 @@ function M.parse_epoch(t)
     end
     local days = days_from_civil(tonumber(y), tonumber(mo), tonumber(d))
     return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(s) - offset
+end
+
+local function tz_parts(t)
+    if type(t) == "string" then
+        local sign, th, tm = t:match("([%+%-])(%d%d):?(%d%d)$")
+        if sign then
+            local offset = tonumber(th) * 3600 + tonumber(tm) * 60
+            if sign == "-" then offset = -offset end
+            return offset, string.format("%s%02d%02d", sign, tonumber(th), tonumber(tm))
+        end
+    end
+    return 0, "+0000"
+end
+
+function M.format_epoch(epoch, tz_t)
+    local offset, suffix = tz_parts(tz_t)
+    local local_e = math.floor(epoch) + offset
+    local days = math.floor(local_e / 86400)
+    local secs = local_e - days * 86400
+    local z = days + 719468
+    local era = math.floor(z / 146097)
+    local doe = z - era * 146097
+    local yoe = math.floor((doe - math.floor(doe / 1460) + math.floor(doe / 36524) - math.floor(doe / 146096)) / 365)
+    local y = yoe + era * 400
+    local doy = doe - (365 * yoe + math.floor(yoe / 4) - math.floor(yoe / 100))
+    local mp = math.floor((5 * doy + 2) / 153)
+    local d = doy - math.floor((153 * mp + 2) / 5) + 1
+    local m = mp + (mp < 10 and 3 or -9)
+    if m <= 2 then y = y + 1 end
+    return string.format("%04d-%02d-%02dT%02d:%02d:%02d%s", y, m, d,
+        math.floor(secs / 3600), math.floor(secs % 3600 / 60), secs % 60, suffix)
 end
 
 function M.format_duration(sec)
@@ -124,8 +155,14 @@ function M.project(input, since)
     local wrappers = {}
     for i, ev in ipairs(input or {}) do
         if type(ev) == "table" and ev.t and not (since and ev.t < since) then
-            local epoch = M.parse_epoch(ev.t)
-            if epoch then wrappers[#wrappers + 1] = { ev = ev, epoch = epoch, idx = i } end
+            local epoch = nil
+            local display_t = ev.t
+            if ev.kind == "modem-log" and ev.modem_time then
+                epoch = M.parse_epoch(ev.modem_time)
+                if epoch then display_t = M.format_epoch(epoch, ev.t) end
+            end
+            if not epoch then epoch = M.parse_epoch(ev.t) end
+            if epoch then wrappers[#wrappers + 1] = { ev = ev, epoch = epoch, idx = i, display_t = display_t } end
         end
     end
     table.sort(wrappers, function(a, b)
@@ -146,12 +183,15 @@ function M.project(input, since)
     end
     for _, w in ipairs(boots) do
         if not consumed[w] then
+            local base_e = w.ev.boot_epoch or w.epoch
+            local start_t = w.ev.t
+            if w.ev.boot_epoch then start_t = M.format_epoch(base_e, w.ev.t) end
             local end_w = find_first(function(x)
                 return x.ev.kind == "wan" and x.ev.action == "ifup" or x.ev.kind == "modem-reachable"
-            end, w.epoch, w.epoch + 300)
-            local end_t, end_e = w.ev.t, w.epoch
+            end, base_e - 120, base_e + 300)
+            local end_t, end_e = start_t, base_e
             if end_w then end_t, end_e = end_w.ev.t, end_w.epoch end
-            add_incident(incidents, "modem-crash", w.ev.t, w.epoch, end_t, end_e,
+            add_incident(incidents, "modem-crash", start_t, base_e, end_t, end_e,
                 { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") })
             consumed[w] = true
         end
@@ -181,34 +221,52 @@ end
 finish = function(wrappers, consumed, incidents, find_first, boots)
     for _, w in ipairs(wrappers) do
         if w.ev.kind == "internet-down" and not consumed[w] and w.ev.gateway_answers == false then
-            local back = nil
-            local action_ev = nil
+            local back, action_ev, blocked = nil, nil, false
+            local seen_w = false
             for _, x in ipairs(wrappers) do
-                if x.epoch >= w.epoch and not back then
-                    if x.ev.kind == "internet-action" and not action_ev then action_ev = x end
-                    if x.ev.kind == "internet" and x.ev.state == "back" then back = x end
+                if x == w then
+                    seen_w = true
+                elseif seen_w and not back and not blocked then
+                    if x.ev.kind == "internet-down" then
+                        blocked = true
+                    elseif x.ev.kind == "internet" and x.ev.state == "still-down" then
+                        blocked = true
+                    else
+                        if x.ev.kind == "internet-action" and not action_ev and not consumed[x] then action_ev = x end
+                        if x.ev.kind == "internet" and x.ev.state == "back" and not consumed[x] then back = x end
+                    end
                 end
             end
-            if back and (action_ev or back.ev.after_s ~= nil or back.ev.action) then
-                local start_t = w.ev.since or w.ev.t
-                local start_e = M.parse_epoch(start_t) or w.epoch
-                local parts = { "gateway silent" }
-                if w.ev.modem_answers ~= nil then
-                    parts[#parts + 1] = "modem " .. (w.ev.modem_answers and "answers" or "silent")
+            if back and not blocked then
+                local action_t, action_name
+                if action_ev then
+                    action_t = action_ev.epoch
+                    action_name = action_ev.ev.action
+                elseif back.ev.after_s ~= nil then
+                    action_t = back.epoch - back.ev.after_s
+                    action_name = back.ev.action
                 end
-                local after_s = back.ev.after_s
-                local action = back.ev.action or (action_ev and action_ev.ev.action)
-                if after_s ~= nil and action then
-                    parts[#parts + 1] = string.format("back after %ss via '%s'", after_s, action)
-                elseif action then
-                    parts[#parts + 1] = string.format("back after '%s'", action)
-                else
-                    parts[#parts + 1] = "back after action"
+                if action_t and back.epoch >= action_t and back.epoch <= action_t + 120 then
+                    local start_t = w.ev.since or w.ev.t
+                    local start_e = M.parse_epoch(start_t) or w.epoch
+                    local parts = { "gateway silent" }
+                    if w.ev.modem_answers ~= nil then
+                        parts[#parts + 1] = "modem " .. (w.ev.modem_answers and "answers" or "silent")
+                    end
+                    local after_s = back.ev.after_s
+                    local action = action_name or back.ev.action
+                    if after_s ~= nil and action then
+                        parts[#parts + 1] = string.format("back after %ss via '%s'", after_s, action)
+                    elseif action then
+                        parts[#parts + 1] = string.format("back after '%s'", action)
+                    else
+                        parts[#parts + 1] = "back after action"
+                    end
+                    add_incident(incidents, "lease-stuck", start_t, start_e, back.ev.t, back.epoch, parts)
+                    consumed[w] = true
+                    consumed[back] = true
+                    if action_ev then consumed[action_ev] = true end
                 end
-                add_incident(incidents, "lease-stuck", start_t, start_e, back.ev.t, back.epoch, parts)
-                consumed[w] = true
-                consumed[back] = true
-                if action_ev then consumed[action_ev] = true end
             end
         end
     end
@@ -291,7 +349,7 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
                         parts[#parts + 1] = "modem-log: " .. snippet(mw.ev.text, 80)
                     end
                 end
-                add_incident(incidents, cls, first_w.ev.t, first_w.epoch, last_w.ev.t, last_w.epoch, parts)
+                add_incident(incidents, cls, first_w.display_t or first_w.ev.t, first_w.epoch, last_w.display_t or last_w.ev.t, last_w.epoch, parts)
                 for _, w in ipairs(bucket.loss) do consumed[w] = true end
                 if cls == "line" then
                     for _, w in ipairs(bucket.modemlog) do consumed[w] = true end

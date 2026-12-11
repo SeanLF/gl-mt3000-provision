@@ -168,10 +168,12 @@ both files. Sources:
                      bridge mode and with MAC passthrough (the user login sees
                      System/WAN only; Remote Log syslog also stops in bridge
                      mode). Bridge-mode support (192.168.100.1) is dropped:
-                     polling happens only when /etc/line-log/modem.mac exists
+                     login happens only when /etc/line-log/modem.mac exists
                      and the WAN gateway's MAC (ip neigh show <gw> dev eth0,
-                     the lladdr field) equals it, case-insensitively; otherwise
-                     the poll does nothing and the probe reports modem as null.
+                     the lladdr field) equals it, case-insensitively. A
+                     different MAC does nothing; a neighbour entry with no
+                     lladdr logs modem-unreachable/reachable with no login
+                     sent, and the probe then still labels the gateway modem.
   internet-*         cron every minute: 'line-log probe' pings 1.1.1.1/8.8.8.8/
                      9.9.9.9 via eth0 while link and lease are up. After 3 misses
                      it logs whether the gateway and modem answer, runs

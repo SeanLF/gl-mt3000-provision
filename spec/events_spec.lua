@@ -23,7 +23,7 @@ local function samples()
         internet = { t = T, kind = "internet", state = "back", since = "2026-01-02T03:02:00+0000", after_s = 45, action = "ifup wan" },
         ["modem-log"] = { t = T, kind = "modem-log", modem_time = "2026-01-02 03:04:05 UTC", id = "1", level = "5", text = "synthetic one" },
         ["modem-boot"] = { t = T, kind = "modem-boot", boot_epoch = 1700000000, uptime_s = 60 },
-        ["modem-firmware"] = { t = T, kind = "modem-firmware", firmware = "19.3A00-00" },
+        ["modem-firmware"] = { t = T, kind = "modem-firmware", firmware = "19.3A01-00", was = "19.3A00-00" },
         ["modem-unreachable"] = { t = T, kind = "modem-unreachable", msg = "no response" },
         ["modem-reachable"] = { t = T, kind = "modem-reachable", msg = "" },
         ["modem-api-error"] = { t = T, kind = "modem-api-error", msg = "no data from /api/v1/modem" },
@@ -85,6 +85,7 @@ describe("events samples", function()
         assert.are.equal(T .. " trace 1.1.1.1: 1 192.168.0.1, 2 203.0.113.254, 3 *",
             events.format(samples().trace))
         assert.are.equal(T .. " modem-boot 1700000000 uptime=60", events.format(samples()["modem-boot"]))
+        assert.are.equal(T .. " modem-firmware 19.3A01-00 (was 19.3A00-00)", events.format(samples()["modem-firmware"]))
     end)
 
     it("formats a modem log text with a newline onto one line", function()

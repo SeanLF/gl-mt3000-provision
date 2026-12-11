@@ -99,3 +99,43 @@ describe("net.ping_modem_address", function()
         assert.is_nil(net.ping_modem_address())
     end)
 end)
+
+describe("net.modem_gate_state", function()
+    before_each(function() fake.reset() end)
+
+    local function gate()
+        local state, gw = net.modem_gate_state()
+        return state, gw
+    end
+
+    it("reports match when the MAC matches", function()
+        set_gw("192.168.0.1")
+        set_neigh("02:00:00:00:00:01")
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.are.same({ "match", "192.168.0.1" }, { gate() })
+    end)
+
+    it("reports no-lladdr when modem.mac is set but the neighbour entry has no lladdr", function()
+        set_gw("192.168.0.1")
+        set_neigh(nil)
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.are.same({ "no-lladdr", "192.168.0.1" }, { gate() })
+    end)
+
+    it("reports different when the MAC differs", function()
+        set_gw("192.168.0.1")
+        set_neigh("02:00:00:00:00:02")
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        local state = gate()
+        assert.are.equal("different", state)
+    end)
+
+    it("reports unknown when modem.mac is missing or there is no gateway", function()
+        set_gw("192.168.0.1")
+        set_neigh("02:00:00:00:00:01")
+        assert.are.equal("unknown", gate())
+        set_gw("")
+        fake.files["/fake-line-log/modem.mac"] = "02:00:00:00:00:01\n"
+        assert.are.equal("unknown", gate())
+    end)
+end)
