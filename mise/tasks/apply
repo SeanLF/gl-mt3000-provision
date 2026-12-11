@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
 #MISE description="Apply provisioning to the router"
+#MISE depends=["build"]
 set -euo pipefail
 ./provision.sh

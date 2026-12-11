@@ -149,7 +149,9 @@ When you plug ethernet back in, it idles automatically.
 
 LINE-LOG (dropout evidence for the ISP)
 ---------------------------------------------------------
-/etc/line-log/events.log on flash, kept across sysupgrade. Sources:
+Source in the repo is src/line-log/, bundled by amalg into build/line-log;
+provision.sh and the deploy-line-log mise task copy that bundle to
+/usr/bin/line-log. /etc/line-log/events.log on flash, kept across sysupgrade. Sources:
   wan ifup/ifdown    /etc/hotplug.d/iface/90-line-log
   modem-log/-boot    cron */5: 'line-log modem' logs in to the modem (the
                      WAN gateway in router mode, else 192.168.100.1), copies

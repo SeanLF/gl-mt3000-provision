@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
-#MISE description="bats suite: setup-link against command shims, no router needed"
+#MISE description="bats suite against command shims, then busted specs for the line-log modules"
+#MISE depends=["build"]
 set -euo pipefail
+eval "$(luarocks --tree lua_modules path)"
+export LUA_PATH="$PWD/tests/shims/line-log/lua/?.lua;${LUA_PATH:-};$PWD/tests/shims/line-log/lua-fallback/?.lua;$PWD/src/line-log/?.lua;;"
 bats tests/
+timeout 120 busted spec/

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Bundle src/line-log into build/line-log with amalg"
+set -euo pipefail
+eval "$(luarocks --tree lua_modules path)"
+mkdir -p build
+export LUA_PATH="$PWD/src/line-log/?.lua;$LUA_PATH"
+amalg.lua -o build/.amalg.lua -s src/line-log/main.lua ll.sys ll.events ll.net ll.trace ll.modem ll.loss ll.probe ll.heartbeat
+{
+    printf '%s\n' '#!/usr/bin/lua5.4'
+    cat build/.amalg.lua
+} >build/line-log
+rm -f build/.amalg.lua
+chmod +x build/line-log

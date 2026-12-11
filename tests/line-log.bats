@@ -27,7 +27,7 @@ teardown() {
 }
 
 run_ll() {
-    run "$LUA_BIN" "${LINE_LOG_BIN:-./line-log}" "$@"
+    run "$LUA_BIN" "${LINE_LOG_BIN:-./build/line-log}" "$@"
 }
 
 write_modem_login() {

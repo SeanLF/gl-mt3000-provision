@@ -359,7 +359,7 @@ fi
 echo ""
 
 echo "=== line-log ==="
-LOCAL_LINELOG="$SCRIPT_DIR/line-log"
+LOCAL_LINELOG="$SCRIPT_DIR/build/line-log"
 local_hash=$(md5 -r "$LOCAL_LINELOG" | cut -d' ' -f1)
 remote_hash=$(ssh_cmd "md5sum /usr/bin/line-log" | cut -d' ' -f1 || true)
 if [ "$local_hash" = "$remote_hash" ]; then
