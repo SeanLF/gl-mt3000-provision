@@ -157,9 +157,9 @@ LINE-LOG (dropout evidence for the ISP)
                      notes a changed boot time and firmware version (ISP-pushed;
                      modem-firmware lines). The modem wipes its log on reboot,
                      so polling is the only way to keep what led up to one.
-                     Modem: the modem, user login, ROUTER mode
+                     Modem: ROUTER mode
                      (double NAT, on purpose). Its DOCSIS log is hidden in
-                     bridge mode and with MAC passthrough (user login sees
+                     bridge mode and with MAC passthrough (the user login sees
                      System/WAN only; Remote Log syslog also stops in bridge
                      mode). Go back to bridge once the line is fixed.
   internet-*         cron every minute: 'line-log probe' pings 1.1.1.1/8.8.8.8/
@@ -177,7 +177,7 @@ LINE-LOG (dropout evidence for the ISP)
                      the ISP gateway is then hop 2 by traceroute, cached 1 h.
   note               hand-added context (deliberate reboots, reconstructions)
   modem-remotelog    the poll re-pointed the modem's remote log at us
-Modem syslog: the the modem wipes its own log on restart and records no reason.
+Modem syslog: the modem wipes its own log on restart and records no reason.
 So the 5-min poll keeps the modem's remote log (/api/v1/remotelog) on, sent
 to our WAN address on UDP 514, and modem-syslog (procd service, runs under
 /usr/bin/eco) writes what arrives to /etc/line-log/modem-syslog.log,
@@ -195,8 +195,8 @@ provision.sh writes HC_URL to /etc/line-log/hc.url (0600). The delivered
 offset is /etc/line-log/hc.offset.
 Read it: ssh root@192.168.8.1 cat /etc/line-log/events.log
 Login: provision.sh writes MODEM_USER/MODEM_PASS to /etc/line-log/modem.user
-and modem.pass (0600); never in this repo. the modem: MODEM_USER= MODEM_PASS=
-.
+and modem.pass (0600); never in this repo. An account the modem reports with salt "none" logs in
+with the password as typed.
 One rejected login (not a timeout) creates /etc/line-log/login-failed and
 polling stops (the modem counts failures toward a lockout) until provision.sh
 runs again with the right login.

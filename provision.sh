@@ -414,7 +414,7 @@ elif ssh_cmd "test -e /etc/line-log/modem.pass"; then
     echo "  OK  modem login present (MODEM_PASS unset, not compared)"
 else
     fix "no modem login on the router"
-    $CHECK_ONLY || unresolved "re-run with MODEM_USER=<user> MODEM_PASS=<password> (the modem: both empty) to enable modem polling"
+    $CHECK_ONLY || unresolved "re-run with MODEM_USER=<user> MODEM_PASS=<password> to enable modem polling"
 fi
 ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_USER/MODEM_PASS"
 LOCAL_MSYSLOG="$SCRIPT_DIR/modem-syslog"
