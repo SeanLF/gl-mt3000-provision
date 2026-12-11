@@ -49,7 +49,7 @@ Every item prints `OK` or `FIX` with the current vs desired value. `--check` nev
 
 ## setup-link commands
 
-```
+```text
 setup-link arrive                  Auto-detect, test, configure (new location)
 setup-link test                    Speed test + SQM recommendation
 setup-link apply <down> <up> [ethernet|dsl|docsis]   Apply SQM manually

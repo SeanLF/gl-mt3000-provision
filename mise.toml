@@ -6,3 +6,4 @@
 lua = "5.4.7"
 uv = "0.13.13"
 ruff = "0.17.6"
+"aqua:rvben/rumdl" = "0.4.0"

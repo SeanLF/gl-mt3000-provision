@@ -8,3 +8,4 @@ shfmt -d -i 4 -ci router/setup-link router/init.d/setup-link router/init.d/modem
 luac -p src/line-log/main.lua src/line-log/ll/*.lua router/modem-syslog
 ruff format --check deploy
 ruff check deploy
+rumdl check README.md docs/*.md
