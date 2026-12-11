@@ -646,7 +646,7 @@ describe("incidents loss after a wan bounce", function()
         }, lines)
     end)
 
-    it("consumes a loss within 60 s after a modem-crash end", function()
+    it("consumes a loss within 90 s after a modem-crash end", function()
         local lines = incidents.project({
             { t = T("03:57:00"), kind = "wan", action = "ifdown" },
             { t = T("03:59:00"), kind = "wan", action = "ifup" },
@@ -660,7 +660,7 @@ describe("incidents loss after a wan bounce", function()
         assert.is_false(has(lines, "noise"))
     end)
 
-    it("consumes a loss within 60 s after a loss-found modem-crash end", function()
+    it("consumes a loss within 90 s after a loss-found modem-crash end", function()
         local lines = incidents.project({
             loss("03:56:00", doc_hosts(22, 0, 0, 0)),
             { t = T("03:57:00"), kind = "wan", action = "ifdown" },
@@ -671,7 +671,7 @@ describe("incidents loss after a wan bounce", function()
         assert.truthy(has(lines, "modem, isp-gw and every far host each lost at least 2 pings"))
     end)
 
-    it("consumes a loss within 60 s after an isp-core recovery ifup", function()
+    it("consumes a loss within 90 s after an isp-core recovery ifup", function()
         local lines = incidents.project({
             loss("05:27:00", doc_hosts(0, 1, 20, 18)),
             loss("05:28:00", doc_hosts(0, 0, 22, 11)),
@@ -688,7 +688,7 @@ describe("incidents loss after a wan bounce", function()
         }, lines)
     end)
 
-    it("consumes a loss within 60 s after a lease-stuck recovery ifup", function()
+    it("consumes a loss within 90 s after a lease-stuck recovery ifup", function()
         local lines = incidents.project({
             down_ev("03:00:00", "02:58:00"),
             action_ev("03:00:05"),
@@ -716,20 +716,96 @@ describe("incidents loss after a wan bounce", function()
         assert.is_false(has(lines, "noise"))
     end)
 
-    it("consumes a loss exactly 60 s after the ifup but not one 61 s after", function()
+    it("consumes a loss exactly 90 s after the ifup but not one 91 s after", function()
         local at = incidents.project({
             { t = T("03:00:00"), kind = "wan", action = "ifdown" },
             { t = T("03:00:06"), kind = "wan", action = "ifup" },
-            loss("03:01:06", doc_hosts(2, 2, 2, 2)),
+            loss("03:01:36", doc_hosts(2, 2, 2, 2)),
         })
         assert.are.equal(1, #at)
         assert.truthy(has(at, "6s modem-lan-flap"))
         local after = incidents.project({
             { t = T("03:00:00"), kind = "wan", action = "ifdown" },
             { t = T("03:00:06"), kind = "wan", action = "ifup" },
-            loss("03:01:07", doc_hosts(2, 2, 2, 2)),
+            loss("03:01:37", doc_hosts(2, 2, 2, 2)),
         })
         assert.are.equal(2, #after)
         assert.truthy(has(after, " line "))
+    end)
+end)
+
+describe("incidents losses during an incident", function()
+    setup(function() fake.reset() end)
+
+    it("consumes a loss logged during a flap, before its ifup", function()
+        local lines = incidents.project({
+            { t = "2026-11-19T12:03:35+0000", kind = "wan", action = "ifdown" },
+            { t = "2026-11-19T12:03:43+0000", kind = "loss", hosts = doc_hosts(2, 2, 2, 2) },
+            { t = "2026-11-19T12:03:44+0000", kind = "wan", action = "ifup" },
+        })
+        assert.are.same({
+            "2026-11-19T12:03:35+0000 2026-11-19T12:03:44+0000 9s modem-lan-flap wan ifdown then ifup after 9s; modem, isp-gw and every far host each lost at least 2 pings",
+        }, lines)
+    end)
+
+    it("consumes losses during a modem-crash and 73 s after its end", function()
+        local lines = incidents.project({
+            { t = T("03:08:22"), kind = "wan", action = "ifdown" },
+            loss("03:08:43", doc_hosts(2, 2, 2, 2)),
+            { t = T("03:10:30"), kind = "wan", action = "ifup" },
+            loss("03:11:43", doc_hosts(2, 2, 2, 2)),
+            { t = T("03:12:00"), kind = "modem-boot", boot_epoch = 1767323340, uptime_s = 180 },
+        })
+        assert.are.same({
+            T("03:08:22") .. " " .. T("03:10:30") .. " 2m08s modem-crash modem-boot epoch=1767323340 uptime=180s; modem, isp-gw and every far host each lost at least 2 pings",
+        }, lines)
+    end)
+
+    it("consumes a loss during a lease-stuck recovery bounce, before the ifup", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            { t = T("03:00:15"), kind = "wan", action = "ifdown" },
+            { t = T("03:00:20"), kind = "loss", hosts = doc_hosts(2, 2, 2, 2) },
+            { t = T("03:00:25"), kind = "wan", action = "ifup" },
+            back_ev("03:01:00", "02:58:00", 55),
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, "3m lease-stuck"))
+        assert.truthy(has(lines, "recovery action 'ifup wan'"))
+        assert.truthy(has(lines, "modem, isp-gw and every far host each lost at least 2 pings"))
+        assert.is_false(has(lines, " line "))
+    end)
+
+    it("consumes a loss during an isp-core recovery bounce, before the ifup", function()
+        local lines = incidents.project({
+            loss("05:27:00", doc_hosts(0, 1, 20, 18)),
+            loss("05:28:00", doc_hosts(0, 0, 22, 11)),
+            { t = T("05:29:00"), kind = "internet-down", since = T("05:27:00"), gateway = "203.0.113.1",
+                gateway_answers = true, modem = "192.0.2.1", modem_answers = true, route = "default via 203.0.113.1 dev eth0" },
+            { t = T("05:29:48"), kind = "internet-action", action = "ifup wan" },
+            { t = T("05:29:51"), kind = "wan", action = "ifdown" },
+            { t = T("05:29:53"), kind = "loss", hosts = doc_hosts(2, 2, 2, 2) },
+            { t = T("05:29:55"), kind = "wan", action = "ifup" },
+            { t = T("05:30:00"), kind = "internet", state = "back", since = T("05:27:00"), after_s = 12, action = "ifup wan" },
+        })
+        assert.are.same({
+            T("05:27:00") .. " " .. T("05:29:55") .. " 2m55s isp-core every far host lost at least half, gateways at most a quarter; recovery action 'ifup wan'; modem, isp-gw and every far host each lost at least 2 pings",
+        }, lines)
+    end)
+
+    it("does not take a crash bounce as a recovery pair when a boot event is present", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            { t = T("03:00:10"), kind = "wan", action = "ifdown" },
+            { t = T("03:00:20"), kind = "wan", action = "ifup" },
+            back_ev("03:01:00", "02:58:00", 55),
+            { t = T("03:02:00"), kind = "modem-boot", boot_epoch = 1767322800, uptime_s = 120 },
+        })
+        assert.are.equal(2, #lines)
+        assert.truthy(has(lines, T("03:00:10") .. " " .. T("03:00:20") .. " 10s modem-crash"))
+        assert.truthy(has(lines, "3m lease-stuck"))
+        assert.is_false(has(lines, "recovery action"))
     end)
 end)

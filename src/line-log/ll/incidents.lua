@@ -187,11 +187,11 @@ local function attach_loss_evidence(inc, ev)
     end
 end
 
-local function take_following_losses(wrappers, consumed, anchor_e)
+local function take_losses_in_window(wrappers, consumed, lo_e, hi_e)
     local taken = {}
-    if not anchor_e then return taken end
+    if not lo_e or not hi_e then return taken end
     for _, x in ipairs(wrappers) do
-        if x.ev.kind == "loss" and not consumed[x] and x.epoch >= anchor_e and x.epoch <= anchor_e + 60 then
+        if x.ev.kind == "loss" and not consumed[x] and x.epoch >= lo_e and x.epoch <= hi_e then
             consumed[x] = true
             taken[#taken + 1] = x
         end
@@ -199,9 +199,9 @@ local function take_following_losses(wrappers, consumed, anchor_e)
     return taken
 end
 
-local function consume_following_losses(wrappers, consumed, inc, anchor_e)
+local function consume_losses_for_incident(wrappers, consumed, inc)
     if not inc then return end
-    for _, x in ipairs(take_following_losses(wrappers, consumed, anchor_e)) do
+    for _, x in ipairs(take_losses_in_window(wrappers, consumed, inc.start_e, inc.end_e + 90)) do
         attach_loss_evidence(inc, x.ev)
     end
 end
@@ -271,32 +271,6 @@ function M.project(input, since)
         return a.idx < b.idx
     end)
     local consumed = {}
-    local recovery = {}
-    for _, w in ipairs(wrappers) do
-        if w.ev.kind == "wan" and w.ev.action == "ifdown" and not consumed[w] then
-            local act = nil
-            for _, x in ipairs(wrappers) do
-                if x.ev.kind == "internet-action" and x.epoch <= w.epoch and w.epoch - x.epoch <= 60 then
-                    if not act or x.epoch >= act.epoch then act = x end
-                end
-            end
-            if act then
-                local up = nil
-                for _, x in ipairs(wrappers) do
-                    if x.ev.kind == "wan" and x.ev.action == "ifup" and not consumed[x]
-                        and x.epoch >= w.epoch and x.epoch - w.epoch <= 60 then
-                        up = x
-                        break
-                    end
-                end
-                if up then
-                    recovery[#recovery + 1] = { action = act, down = w, up = up }
-                    consumed[w] = true
-                    consumed[up] = true
-                end
-            end
-        end
-    end
     local incidents = {}
     local function find_first(pred, lo, hi)
         for _, w in ipairs(wrappers) do
@@ -352,8 +326,34 @@ function M.project(input, since)
             local parts = { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") }
             if loss_w then parts[#parts + 1] = "modem lost all pings" end
             local inc = add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e, parts)
-            consume_following_losses(wrappers, consumed, inc, end_e)
+            consume_losses_for_incident(wrappers, consumed, inc)
             consumed[w] = true
+        end
+    end
+    local recovery = {}
+    for _, w in ipairs(wrappers) do
+        if w.ev.kind == "wan" and w.ev.action == "ifdown" and not consumed[w] then
+            local act = nil
+            for _, x in ipairs(wrappers) do
+                if x.ev.kind == "internet-action" and x.epoch <= w.epoch and w.epoch - x.epoch <= 60 then
+                    if not act or x.epoch >= act.epoch then act = x end
+                end
+            end
+            if act then
+                local up = nil
+                for _, x in ipairs(wrappers) do
+                    if x.ev.kind == "wan" and x.ev.action == "ifup" and not consumed[x]
+                        and x.epoch >= w.epoch and x.epoch - w.epoch <= 60 then
+                        up = x
+                        break
+                    end
+                end
+                if up then
+                    recovery[#recovery + 1] = { action = act, down = w, up = up }
+                    consumed[w] = true
+                    consumed[up] = true
+                end
+            end
         end
     end
     for _, w in ipairs(wrappers) do
@@ -367,7 +367,7 @@ function M.project(input, since)
                         { string.format("modem lost all pings; wan ifdown after %s", M.format_duration(down.epoch - w.epoch)) })
                     consumed[w] = true
                     consumed[down] = true
-                    consume_following_losses(wrappers, consumed, inc, down.epoch)
+                    consume_losses_for_incident(wrappers, consumed, inc)
                 end
             end
         end
@@ -430,10 +430,11 @@ finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
                     else
                         parts[#parts + 1] = "back after action"
                     end
-                    add_incident(incidents, "lease-stuck", start_t, start_e, back.ev.t, back.epoch, parts)
+                    local inc = add_incident(incidents, "lease-stuck", start_t, start_e, back.ev.t, back.epoch, parts)
                     consumed[w] = true
                     consumed[back] = true
                     if action_ev then consumed[action_ev] = true end
+                    consume_losses_for_incident(wrappers, consumed, inc)
                 end
             end
         end
@@ -458,13 +459,13 @@ finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
                         { string.format("wan ifdown then ifup after %s", M.format_duration(up.epoch - w.epoch)) })
                     consumed[w] = true
                     consumed[up] = true
-                    consume_following_losses(wrappers, consumed, inc, up.epoch)
+                    consume_losses_for_incident(wrappers, consumed, inc)
                 end
             end
         end
     end
     for _, pair in ipairs(recovery or {}) do
-        pair.following = take_following_losses(wrappers, consumed, pair.up.epoch)
+        pair.following = take_losses_in_window(wrappers, consumed, pair.action.epoch, pair.up.epoch + 90)
     end
     local by_minute = {}
     local minutes = {}
@@ -555,6 +556,7 @@ finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
             local dup = false
             for _, p in ipairs(best.parts) do if p == note then dup = true end end
             if not dup then best.parts[#best.parts + 1] = note end
+            consume_losses_for_incident(wrappers, consumed, best)
             for _, lw in ipairs(pair.following or {}) do attach_loss_evidence(best, lw.ev) end
         end
     end

@@ -154,3 +154,6 @@ Checked against the real log on 2026-12-11, a wan ifdown/ifup pair within 60 s a
 
 ## 2026-12-11: The loss minute after a wan bounce belongs to the bounce
 A loss event within 60 s after a modem-lan-flap's ifup, a modem-crash's end, or an isp-core/lease-stuck recovery ifup is consumed by that incident and attached to its evidence, never its own line incident or daily noise, because the per-minute loss sample covers the down seconds and is logged after the bounce. The incident's end does not move to the loss timestamp, which is when the sample was logged rather than when the loss stopped.
+
+## 2026-12-11: Losses during and just after an incident belong to it
+Loss samples are also logged during an incident and for a while after it ends while the line resyncs (a stray line 73 s after a modem-crash's end), so every incident (modem-lan-flap, modem-crash, isp-core recovery, lease-stuck) consumes loss events from its start_e through end_e+90 s and attaches them as evidence, replacing the after-the-end-only 60 s window above. The modem-boot pass now runs before the recovery-pair pass, so a crash's own wan bounce is consumed by the crash and never taken as a probe recovery pair.
