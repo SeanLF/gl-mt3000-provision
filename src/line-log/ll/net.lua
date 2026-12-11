@@ -37,6 +37,29 @@ function M.default_route()
     return sh_out("ip route show default")
 end
 
+function M.parse_neigh(text)
+    return (text or ""):match("lladdr%s+(%S+)")
+end
+
+function M.gateway_mac(gw)
+    if not gw or gw == "" then return nil end
+    return M.parse_neigh(sh_out("ip neigh show " .. sys.q(gw) .. " dev eth0"))
+end
+
+function M.mac_matches(expected, actual)
+    if not expected or not actual then return false end
+    return expected:lower() == actual:lower()
+end
+
+function M.modem_address()
+    local gw = M.wan_gateway()
+    if gw == "" then return nil end
+    local expected = ((sys.read_file(sys.dir .. "/modem.mac") or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+    if expected == "" then return nil end
+    if M.mac_matches(expected, M.gateway_mac(gw)) then return gw end
+    return nil
+end
+
 function M.isp_gateway()
     local cache = sys.tmp .. "/line-log.isp-gw"
     local at, ip = (sys.read_file(cache) or ""):match("^(%d+) (%S+)")

@@ -13,6 +13,8 @@ local fake = {
     stdout = {},
     now_epoch = 1700000000,
     date_text = "2026-01-02T03:04:05+0000",
+    stdin_text = "",
+    execute_ok = true,
 }
 
 function fake.reset()
@@ -32,6 +34,8 @@ function fake.reset()
     fake.carrier = "/fake-carrier"
     fake.now_epoch = 1700000000
     fake.date_text = "2026-01-02T03:04:05+0000"
+    fake.stdin_text = ""
+    fake.execute_ok = true
 end
 
 function fake.getenv(name)
@@ -40,7 +44,66 @@ end
 
 function fake.execute(cmd)
     fake.commands[#fake.commands + 1] = cmd
-    return true
+    return fake.execute_ok
+end
+
+function fake.open_read(path)
+    local content = fake.files[path]
+    if content == nil then return nil end
+    local pos = { value = 0 }
+    local handle = {}
+    function handle.seek(_self, whence, offset)
+        if whence == "set" then
+            pos.value = offset or 0
+        elseif whence == "end" then
+            pos.value = #content + (offset or 0)
+        elseif whence == "cur" then
+            pos.value = pos.value + (offset or 0)
+        end
+        return pos.value
+    end
+    function handle.read(_self, what)
+        if what == "a" then
+            local s = content:sub(pos.value + 1)
+            pos.value = #content
+            return s
+        end
+        local nl = content:find("\n", pos.value + 1, true)
+        local line
+        if nl then
+            line = content:sub(pos.value + 1, nl - 1)
+            pos.value = nl
+        else
+            line = content:sub(pos.value + 1)
+            pos.value = #content
+        end
+        if line == "" and pos.value >= #content then return nil end
+        return line
+    end
+    function handle.close(_self) return true end
+    function handle.lines(_self)
+        return function()
+            return handle.read(handle)
+        end
+    end
+    return handle
+end
+
+function fake.stdin_lines()
+    local text = fake.stdin_text or ""
+    local i = 1
+    return function()
+        if i > #text then return nil end
+        local nl = text:find("\n", i, true)
+        if nl then
+            local line = text:sub(i, nl - 1)
+            i = nl + 1
+            return line
+        end
+        local line = text:sub(i)
+        i = #text + 1
+        return line
+    end
 end
 
 function fake.popen_read(cmd)

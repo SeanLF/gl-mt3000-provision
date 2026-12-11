@@ -6,3 +6,4 @@ eval "$(luarocks --tree lua_modules path)"
 export LUA_PATH="$PWD/tests/shims/line-log/lua/?.lua;${LUA_PATH:-};$PWD/src/line-log/?.lua;;"
 bats tests/
 timeout 120 busted spec/
+check-jsonschema --schemafile docs/events.schema.json build/sample-events/*.json

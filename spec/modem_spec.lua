@@ -167,10 +167,9 @@ describe("modem.plan_entries", function()
 
     it("plans firmware, boot and new log entries in order", function()
         local planned = modem.plan_entries({
-            events_text = "",
+            events = {},
             firmware = "fw2",
             boot = 1700000000,
-            boot_date = "boot-date",
             uptime = 60,
             data = { LogTbl = {
                 { time = "2026-01-02 03:04:05 ", id = "1", level = "5", text = "synthetic one" },
@@ -178,25 +177,22 @@ describe("modem.plan_entries", function()
             } },
         })
         assert.are.same({
-            { kind = "modem-firmware", msg = "fw2" },
-            { kind = "modem-boot", msg = "1700000000 (boot-date) uptime=60" },
-            { kind = "modem-log", msg = "[2026-01-02 03:04:05 UTC] 1 lvl5 synthetic one" },
-            { kind = "modem-log", msg = "[2026-01-02 03:05:06 UTC] 2 lvl6 synthetic two" },
+            { kind = "modem-firmware", firmware = "fw2" },
+            { kind = "modem-boot", boot_epoch = 1700000000, uptime_s = 60 },
+            { kind = "modem-log", modem_time = "2026-01-02 03:04:05 UTC", id = "1", level = "5", text = "synthetic one" },
+            { kind = "modem-log", modem_time = "2026-01-02 03:05:06 UTC", id = "2", level = "6", text = "synthetic\ntwo" },
         }, planned)
     end)
 
     it("skips entries, firmware and boot already in the events log", function()
-        local events_text = table.concat({
-            "2026-01-02T03:00:00+0000 modem-firmware fw1",
-            "2026-01-02T03:00:00+0000 modem-boot 1699999950 (x) uptime=10",
-            "2026-01-02T03:00:00+0000 modem-log [2026-01-02 03:04:05 UTC] 1 lvl5 synthetic one",
-            "",
-        }, "\n")
         local planned = modem.plan_entries({
-            events_text = events_text,
+            events = {
+                { kind = "modem-firmware", firmware = "fw1" },
+                { kind = "modem-boot", boot_epoch = 1699999950, uptime_s = 10 },
+                { kind = "modem-log", modem_time = "2026-01-02 03:04:05 UTC", id = "1", level = "5", text = "synthetic one" },
+            },
             firmware = "fw2",
             boot = 1700000000,
-            boot_date = "boot-date",
             uptime = 60,
             data = { LogTbl = {
                 { time = "2026-01-02 03:04:05", id = "1", level = "5", text = "synthetic one" },
@@ -205,17 +201,41 @@ describe("modem.plan_entries", function()
             } },
         })
         assert.are.same({
-            { kind = "modem-firmware", msg = "fw2 (was fw1)" },
-            { kind = "modem-log", msg = "[2026-01-02 03:06:07 UTC] 3 lvl5 synthetic three" },
+            { kind = "modem-firmware", firmware = "fw2 (was fw1)" },
+            { kind = "modem-log", modem_time = "2026-01-02 03:06:07 UTC", id = "3", level = "5", text = "synthetic three" },
+        }, planned)
+    end)
+
+    it("skips entries already in the legacy events text", function()
+        local planned = modem.plan_entries({
+            events = {},
+            events_text = table.concat({
+                "2026-01-02T03:00:00+0000 modem-firmware fw1",
+                "2026-01-02T03:00:00+0000 modem-boot 1699999950 (x) uptime=10",
+                "2026-01-02T03:00:00+0000 modem-log [2026-01-02 03:04:05 UTC] 1 lvl5 synthetic one",
+                "",
+            }, "\n"),
+            firmware = "fw2",
+            boot = 1700000000,
+            uptime = 60,
+            data = { LogTbl = {
+                { time = "2026-01-02 03:04:05", id = "1", level = "5", text = "synthetic one" },
+                { time = "2026-01-02 03:06:07", id = "3", level = "5", text = "synthetic three" },
+            } },
+        })
+        assert.are.same({
+            { kind = "modem-firmware", firmware = "fw2 (was fw1)" },
+            { kind = "modem-log", modem_time = "2026-01-02 03:06:07 UTC", id = "3", level = "5", text = "synthetic three" },
         }, planned)
     end)
 
     it("plans nothing for NA firmware, an unchanged boot and no new entries", function()
         local planned = modem.plan_entries({
-            events_text = "2026-01-02T03:00:00+0000 modem-boot 1699999950 (x) uptime=10\n",
+            events = {
+                { kind = "modem-boot", boot_epoch = 1699999950, uptime_s = 10 },
+            },
             firmware = "NA",
             boot = 1700000000,
-            boot_date = "boot-date",
             uptime = 60,
             data = {},
         })

@@ -27,6 +27,14 @@ function M.read_file(path)
     return s
 end
 
+function M.open_read(path)
+    return io.open(path, "r")
+end
+
+function M.stdin_lines()
+    return io.lines()
+end
+
 function M.write_file(path, content)
     local f = assert(io.open(path, "w"))
     f:write(content)

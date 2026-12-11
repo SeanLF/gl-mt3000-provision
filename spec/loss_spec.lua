@@ -3,8 +3,12 @@ local fake = require "fake_sys"
 package.loaded["ll.sys"] = fake
 local loss = require "ll.loss"
 
-local function entry(host, label, sent, got)
-    return { host = host, label = label, sent = sent, got = got }
+local function entry(host, role, sent, got)
+    return { host = host, role = role, sent = sent, got = got }
+end
+
+local function host(hostname, role, lost, sent)
+    return { host = hostname, role = role, lost = lost, sent = sent }
 end
 
 describe("loss.parse_ping", function()
@@ -34,94 +38,94 @@ describe("loss.summarize", function()
         {
             name = "no loss anywhere",
             entries = {
-                entry(gw, " (isp-gw)", 4, 4),
-                entry("1.1.1.1", nil, 4, 4),
-                entry("8.8.8.8", nil, 4, 4),
+                entry(gw, "isp-gw", 4, 4),
+                entry("1.1.1.1", "far", 4, 4),
+                entry("8.8.8.8", "far", 4, 4),
             },
             lost_any = false,
-            line = nil,
+            hosts = { host(gw, "isp-gw", 0, 4), host("1.1.1.1", "far", 0, 4), host("8.8.8.8", "far", 0, 4) },
             trace = false,
             nfar = 2,
         },
         {
             name = "loss on one far host only does not trace",
             entries = {
-                entry(gw, " (isp-gw)", 4, 4),
-                entry("1.1.1.1", nil, 4, 2),
-                entry("8.8.8.8", nil, 4, 4),
+                entry(gw, "isp-gw", 4, 4),
+                entry("1.1.1.1", "far", 4, 2),
+                entry("8.8.8.8", "far", 4, 4),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 0/4, 1.1.1.1 2/4, 8.8.8.8 0/4 lost",
+            hosts = { host(gw, "isp-gw", 0, 4), host("1.1.1.1", "far", 2, 4), host("8.8.8.8", "far", 0, 4) },
             trace = false,
             nfar = 2,
         },
         {
             name = "every far host down at least half and gateways clean traces",
             entries = {
-                entry(gw, " (isp-gw)", 4, 4),
-                entry("1.1.1.1", nil, 4, 0),
-                entry("8.8.8.8", nil, 4, 1),
+                entry(gw, "isp-gw", 4, 4),
+                entry("1.1.1.1", "far", 4, 0),
+                entry("8.8.8.8", "far", 4, 1),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 0/4, 1.1.1.1 4/4, 8.8.8.8 3/4 lost",
+            hosts = { host(gw, "isp-gw", 0, 4), host("1.1.1.1", "far", 4, 4), host("8.8.8.8", "far", 3, 4) },
             trace = true,
             nfar = 2,
         },
         {
             name = "far hosts losing exactly half traces",
             entries = {
-                entry(gw, " (isp-gw)", 4, 4),
-                entry("1.1.1.1", nil, 4, 2),
-                entry("8.8.8.8", nil, 4, 2),
+                entry(gw, "isp-gw", 4, 4),
+                entry("1.1.1.1", "far", 4, 2),
+                entry("8.8.8.8", "far", 4, 2),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 0/4, 1.1.1.1 2/4, 8.8.8.8 2/4 lost",
+            hosts = { host(gw, "isp-gw", 0, 4), host("1.1.1.1", "far", 2, 4), host("8.8.8.8", "far", 2, 4) },
             trace = true,
             nfar = 2,
         },
         {
             name = "gateway losing exactly a quarter still traces",
             entries = {
-                entry(gw, " (isp-gw)", 4, 3),
-                entry("1.1.1.1", nil, 4, 0),
-                entry("8.8.8.8", nil, 4, 0),
+                entry(gw, "isp-gw", 4, 3),
+                entry("1.1.1.1", "far", 4, 0),
+                entry("8.8.8.8", "far", 4, 0),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 1/4, 1.1.1.1 4/4, 8.8.8.8 4/4 lost",
+            hosts = { host(gw, "isp-gw", 1, 4), host("1.1.1.1", "far", 4, 4), host("8.8.8.8", "far", 4, 4) },
             trace = true,
             nfar = 2,
         },
         {
             name = "gateway losing more than a quarter does not trace",
             entries = {
-                entry(gw, " (isp-gw)", 4, 2),
-                entry("1.1.1.1", nil, 4, 0),
-                entry("8.8.8.8", nil, 4, 0),
+                entry(gw, "isp-gw", 4, 2),
+                entry("1.1.1.1", "far", 4, 0),
+                entry("8.8.8.8", "far", 4, 0),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 2/4, 1.1.1.1 4/4, 8.8.8.8 4/4 lost",
+            hosts = { host(gw, "isp-gw", 2, 4), host("1.1.1.1", "far", 4, 4), host("8.8.8.8", "far", 4, 4) },
             trace = false,
             nfar = 2,
         },
         {
-            name = "modem and isp gateway labels both count as gateways",
+            name = "modem and isp gateway roles both count as gateways",
             entries = {
-                entry("192.168.0.1", " (modem)", 4, 4),
-                entry(gw, " (isp-gw)", 4, 3),
-                entry("1.1.1.1", nil, 4, 0),
+                entry("192.168.0.1", "modem", 4, 4),
+                entry(gw, "isp-gw", 4, 3),
+                entry("1.1.1.1", "far", 4, 0),
             },
             lost_any = true,
-            line = "192.168.0.1 (modem) 0/4, 198.51.100.1 (isp-gw) 1/4, 1.1.1.1 4/4 lost",
+            hosts = { host("192.168.0.1", "modem", 0, 4), host(gw, "isp-gw", 1, 4), host("1.1.1.1", "far", 4, 4) },
             trace = true,
             nfar = 1,
         },
         {
             name = "no far hosts never traces",
             entries = {
-                entry(gw, " (isp-gw)", 4, 0),
+                entry(gw, "isp-gw", 4, 0),
             },
             lost_any = true,
-            line = "198.51.100.1 (isp-gw) 4/4 lost",
+            hosts = { host(gw, "isp-gw", 4, 4) },
             trace = false,
             nfar = 0,
         },
@@ -130,7 +134,7 @@ describe("loss.summarize", function()
         it(c.name, function()
             local summary = loss.summarize(c.entries)
             assert.are.equal(c.lost_any, summary.lost_any)
-            assert.are.equal(c.line, summary.line)
+            assert.are.same(c.hosts, summary.hosts)
             assert.are.equal(c.trace, summary.trace)
             assert.are.equal(c.nfar, summary.nfar)
         end)

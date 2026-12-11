@@ -39,7 +39,7 @@ function M.step(state, obs)
     if obs.internet_ok then
         if phase == "down" then
             return nil, {
-                { type = "log", kind = "internet", msg = "back (down since " .. state.since .. ")" },
+                { type = "log", kind = "internet", state = "back", since = state.since },
             }
         end
         return nil, {}
@@ -55,19 +55,17 @@ function M.step(state, obs)
     local details = obs.down_details
     if type(details) == "function" then details = details() end
     details = details or {}
-    local gw = details.gateway or ""
-    local msg = string.format(
-        "since %s; link up, lease up; gateway %s %s; modem %s %s; route: %s",
-        since,
-        gw,
-        (gw ~= "" and details.gateway_answers) and "answers" or "silent",
-        obs.modem_host or details.modem_host or "",
-        details.modem_answers and "answers" or "silent",
-        (details.route or ""):gsub("\n", " | ")
-    )
+    local gw = details.gateway
+    if gw == "" then gw = nil end
+    local modem = obs.modem_host or details.modem or details.modem_host
+    local modem_answers = details.modem_answers
+    if modem == nil then modem_answers = nil end
+    local route = (details.route or ""):gsub("\n", " | ")
     return { phase = "down", fails = fails, since = since }, {
-        { type = "log", kind = "internet-down", msg = msg },
-        { type = "log", kind = "internet-action", msg = obs.action },
+        { type = "log", kind = "internet-down", since = since, gateway = gw,
+            gateway_answers = details.gateway_answers == true, modem = modem,
+            modem_answers = modem_answers, route = route },
+        { type = "log", kind = "internet-action", action = obs.action },
         { type = "run_action", command = obs.action },
     }
 end
@@ -78,12 +76,12 @@ local function run_action(command, since, targets)
     while sys.time() - started < 90 do
         sys.execute("sleep 5")
         if net.internet_ok(targets) then
-            events.append("internet", string.format("back %ds after '%s' (down since %s)", sys.time() - started, command, since))
+            events.append({ kind = "internet", state = "back", since = since, after_s = sys.time() - started, action = command })
             sys.remove(state_path())
             return true
         end
     end
-    events.append("internet", string.format("still down %ds after '%s'; not retrying this outage", sys.time() - started, command))
+    events.append({ kind = "internet", state = "still-down", since = since, after_s = sys.time() - started, action = command })
     return false
 end
 
@@ -112,10 +110,13 @@ function M.run(modem_host)
         now = sys.date("%Y-%m-%dT%H:%M:%S%z"),
         down_details = function()
             local gw = net.wan_gateway()
+            local modem_answers
+            if modem_host then modem_answers = net.ping(modem_host) end
             return {
-                gateway = gw,
+                gateway = gw ~= "" and gw or nil,
                 gateway_answers = gw ~= "" and net.ping(gw) or false,
-                modem_answers = net.ping(modem_host),
+                modem = modem_host,
+                modem_answers = modem_answers,
                 route = net.default_route(),
             }
         end,
@@ -129,7 +130,11 @@ function M.run(modem_host)
     end
     for _, a in ipairs(actions) do
         if a.type == "log" then
-            events.append(a.kind, a.msg)
+            local ev = {}
+            for k, v in pairs(a) do
+                if k ~= "type" then ev[k] = v end
+            end
+            events.append(ev)
         elseif a.type == "run_action" then
             run_action(a.command, new_state.since, targets)
         end

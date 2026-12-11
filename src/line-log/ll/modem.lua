@@ -4,8 +4,6 @@ local net = require "ll.net"
 
 local M = {}
 
-M.BRIDGE = "192.168.100.1"
-
 function M.pbkdf2_hex(pass, salt, iter, len)
     local hmac = require "eco.hash.hmac"
     local sha256 = require "eco.hash.sha256"
@@ -53,7 +51,6 @@ function M.request(modem_host, jar, path, form, timeout)
 end
 
 local function ensure_remote_log(modem_host, jar)
-    if modem_host == M.BRIDGE then return end
     local want = net.wan_address()
     if want == "" then return end
     local r = M.request(modem_host, jar, "/api/v1/remotelog")
@@ -62,9 +59,9 @@ local function ensure_remote_log(modem_host, jar)
     if d.enable == "true" and d.host == want and d.port == "514" then return end
     local res = M.request(modem_host, jar, "/api/v1/remotelog", { enable = "true", level = "255", module = "3",
         host = want, port = "514" })
-    events.append("modem-remotelog", string.format("set to %s:%s (was enable=%s %s:%s)%s", want, "514",
+    events.append({ kind = "modem-remotelog", msg = string.format("set to %s:%s (was enable=%s %s:%s)%s", want, "514",
         tostring(d.enable), tostring(d.host), tostring(d.port),
-        (res and res.error == "ok") and "" or " - modem did not confirm"))
+        (res and res.error == "ok") and "" or " - modem did not confirm") })
 end
 
 function M.step(state, obs)
@@ -116,31 +113,53 @@ function M.step(state, obs)
     return state, {}
 end
 
+local function modem_time_of(raw)
+    local t = (raw or ""):gsub("%s+$", "")
+    if t ~= "" and not t:match("UTC$") then t = t .. " UTC" end
+    return t
+end
+
+local function log_key(mtime, id, level, text)
+    return table.concat({ mtime or "", tostring(id or ""), tostring(level or ""), (text or ""):gsub("\n", " ") }, "\0")
+end
+
 function M.plan_entries(obs)
     local seen, last_boot, last_fw = {}, nil, nil
+    for _, ev in ipairs(obs.events or {}) do
+        if ev.kind == "modem-log" then
+            seen[log_key(ev.modem_time, ev.id, ev.level, ev.text)] = true
+        elseif ev.kind == "modem-boot" and ev.boot_epoch then
+            last_boot = ev.boot_epoch
+        elseif ev.kind == "modem-firmware" and ev.firmware then
+            last_fw = ev.firmware
+        end
+    end
     for line in (obs.events_text or ""):gmatch("[^\n]+") do
-        local key = line:match("^%S+ modem%-log (.*)$")
-        if key then seen[key] = true end
-        last_boot = line:match("^%S+ modem%-boot (%d+)") or last_boot
+        local mtime, id, level, text = line:match("^%S+ modem%-log %[(.-)%] (%S+) lvl(%S+) (.*)$")
+        if mtime then seen[log_key(mtime, id, level, text)] = true end
+        last_boot = tonumber(line:match("^%S+ modem%-boot (%d+)")) or last_boot
         last_fw = line:match("^%S+ modem%-firmware (%S+)") or last_fw
     end
     local planned = {}
     local fw = obs.firmware
     if fw and fw ~= "" and fw ~= "NA" and fw ~= last_fw then
-        planned[#planned + 1] = { kind = "modem-firmware",
-            msg = fw .. (last_fw and (" (was " .. last_fw .. ")") or "") }
+        local value = fw
+        if last_fw then value = fw .. " (was " .. last_fw .. ")" end
+        planned[#planned + 1] = { kind = "modem-firmware", firmware = value }
     end
     if obs.boot then
         if not last_boot or math.abs(obs.boot - tonumber(last_boot)) > 120 then
-            planned[#planned + 1] = { kind = "modem-boot",
-                msg = string.format("%d (%s) uptime=%d", obs.boot, obs.boot_date, obs.uptime) }
+            planned[#planned + 1] = { kind = "modem-boot", boot_epoch = obs.boot, uptime_s = obs.uptime }
         end
     end
     local data = obs.data or {}
     for _, e in ipairs(data.LogTbl or {}) do
-        local key = string.format("[%s UTC] %s lvl%s %s", (e.time or ""):gsub("%s+$", ""), e.id, e.level, (e.text or ""):gsub("\n", " "))
+        local mtime = modem_time_of(e.time)
+        local text = e.text or ""
+        local key = log_key(mtime, e.id, e.level, text)
         if not seen[key] then
-            planned[#planned + 1] = { kind = "modem-log", msg = key }
+            planned[#planned + 1] = { kind = "modem-log", modem_time = mtime,
+                id = tostring(e.id), level = tostring(e.level), text = text }
             seen[key] = true
         end
     end
@@ -148,6 +167,7 @@ function M.plan_entries(obs)
 end
 
 function M.poll(modem_host)
+    if not modem_host then return end
     local jar = sys.tmp .. "/line-log.cookies"
     local down_flag = sys.tmp .. "/line-log.modem-down"
     local login_failed_path = sys.dir .. "/login-failed"
@@ -159,7 +179,11 @@ function M.poll(modem_host)
         local follow
         for _, a in ipairs(actions) do
             if a.type == "log" then
-                events.append(a.kind, a.msg)
+                local ev = {}
+                for k, v in pairs(a) do
+                    if k ~= "type" then ev[k] = v end
+                end
+                events.append(ev)
             elseif a.type == "create_down" then
                 sys.write_file(down_flag, "")
             elseif a.type == "clear_down" then
@@ -206,26 +230,23 @@ function M.poll(modem_host)
     M.request(modem_host, jar, "/api/v1/session/logout", {})
     local d = m and m.data
     if not d then
-        events.append("modem-api-error", "no data from /api/v1/modem")
+        events.append({ kind = "modem-api-error", msg = "no data from /api/v1/modem" })
         return
     end
     local uptime = tonumber(d.UpTime)
-    local boot, boot_date
-    if uptime then
-        boot = sys.time() - uptime
-        boot_date = sys.date("%Y-%m-%dT%H:%M%z", boot)
-    end
+    local boot
+    if uptime then boot = sys.time() - uptime end
     local fw = system_resp and system_resp.data and system_resp.data.FirmwareName
     local planned = M.plan_entries({
-        events_text = sys.read_file(events.path()) or "",
+        events = events.decode_lines(sys.read_file(events.path()) or ""),
+        events_text = sys.read_file(events.legacy_path()) or "",
         data = d,
         firmware = fw,
         boot = boot,
-        boot_date = boot_date,
         uptime = uptime,
     })
     for _, e in ipairs(planned) do
-        events.append(e.kind, e.msg)
+        events.append(e)
     end
 end
 
