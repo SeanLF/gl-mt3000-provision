@@ -125,7 +125,7 @@ end
 
 local function bare_firmware(value)
     if not value then return nil end
-    return value:match("^(%S+)")
+    return value:match("^(.-) %(was .-%)$") or value
 end
 
 function M.plan_entries(obs)
@@ -134,7 +134,8 @@ function M.plan_entries(obs)
         local mtime, id, level, text = line:match("^%S+ modem%-log %[(.-)%] (%S+) lvl(%S+) (.*)$")
         if mtime then seen[log_key(mtime, id, level, text)] = true end
         last_boot = tonumber(line:match("^%S+ modem%-boot (%d+)")) or last_boot
-        last_fw = line:match("^%S+ modem%-firmware (%S+)") or last_fw
+        local legacy_fw = line:match("^%S+ modem%-firmware (.*)$")
+        if legacy_fw then last_fw = bare_firmware(legacy_fw) or last_fw end
     end
     for _, ev in ipairs(obs.events or {}) do
         if ev.kind == "modem-log" then

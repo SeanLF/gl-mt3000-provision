@@ -157,9 +157,13 @@ function M.project(input, since)
         if type(ev) == "table" and ev.t and not (since and ev.t < since) then
             local epoch = nil
             local display_t = ev.t
+            local t_epoch = M.parse_epoch(ev.t)
             if ev.kind == "modem-log" and ev.modem_time then
-                epoch = M.parse_epoch(ev.modem_time)
-                if epoch then display_t = M.format_epoch(epoch, ev.t) end
+                local mt_epoch = M.parse_epoch(ev.modem_time)
+                if mt_epoch and t_epoch and mt_epoch >= t_epoch - 86400 and mt_epoch <= t_epoch + 300 then
+                    epoch = mt_epoch
+                    display_t = M.format_epoch(epoch, ev.t)
+                end
             end
             if not epoch then epoch = M.parse_epoch(ev.t) end
             if epoch then wrappers[#wrappers + 1] = { ev = ev, epoch = epoch, idx = i, display_t = display_t } end
@@ -184,14 +188,19 @@ function M.project(input, since)
     for _, w in ipairs(boots) do
         if not consumed[w] then
             local base_e = w.ev.boot_epoch or w.epoch
+            local down_w = find_first(function(x)
+                return x.ev.kind == "wan" and x.ev.action == "ifdown"
+            end, base_e - 120, base_e + 300)
+            local start_e = base_e
+            if down_w and down_w.epoch < start_e then start_e = down_w.epoch end
             local start_t = w.ev.t
-            if w.ev.boot_epoch then start_t = M.format_epoch(base_e, w.ev.t) end
+            if w.ev.boot_epoch or start_e < w.epoch then start_t = M.format_epoch(start_e, w.ev.t) end
             local end_w = find_first(function(x)
                 return x.ev.kind == "wan" and x.ev.action == "ifup" or x.ev.kind == "modem-reachable"
-            end, base_e - 120, base_e + 300)
-            local end_t, end_e = start_t, base_e
+            end, start_e, base_e + 300)
+            local end_t, end_e = start_t, start_e
             if end_w then end_t, end_e = end_w.ev.t, end_w.epoch end
-            add_incident(incidents, "modem-crash", start_t, base_e, end_t, end_e,
+            add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e,
                 { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") })
             consumed[w] = true
         end
@@ -239,12 +248,12 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
             end
             if back and not blocked then
                 local action_t, action_name
-                if action_ev then
+                if back.ev.after_s ~= nil then
+                    action_t = back.epoch - back.ev.after_s
+                    action_name = back.ev.action or (action_ev and action_ev.ev.action)
+                elseif action_ev then
                     action_t = action_ev.epoch
                     action_name = action_ev.ev.action
-                elseif back.ev.after_s ~= nil then
-                    action_t = back.epoch - back.ev.after_s
-                    action_name = back.ev.action
                 end
                 if action_t and back.epoch >= action_t and back.epoch <= action_t + 120 then
                     local start_t = w.ev.since or w.ev.t

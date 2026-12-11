@@ -288,6 +288,31 @@ describe("modem.plan_entries ordering and dedup", function()
     end)
 end)
 
+describe("modem.plan_entries firmware names with spaces", function()
+    setup(function() fake.reset() end)
+
+    it("does not re-plan a firmware name containing a space", function()
+        local planned = modem.plan_entries({
+            events = {
+                { kind = "modem-firmware", firmware = "FW 1.2 beta" },
+            },
+            firmware = "FW 1.2 beta",
+            data = {},
+        })
+        assert.are.same({}, planned)
+    end)
+
+    it("does not re-plan a spaced firmware name from the legacy text", function()
+        local planned = modem.plan_entries({
+            events = {},
+            events_text = "2026-01-02T03:00:00+0000 modem-firmware FW 1.2 beta\n",
+            firmware = "FW 1.2 beta",
+            data = {},
+        })
+        assert.are.same({}, planned)
+    end)
+end)
+
 describe("modem.poll_reachability", function()
     before_each(function() fake.reset() end)
 
