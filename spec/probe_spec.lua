@@ -10,7 +10,7 @@ local function make_obs(overrides)
         internet_ok = true,
         now = "now0",
         action = "ifup wan",
-        modem_host = "192.168.100.1",
+        modem_host = "192.168.0.1",
         down_details = {
             gateway = "198.51.100.1",
             gateway_answers = true,
@@ -19,6 +19,7 @@ local function make_obs(overrides)
         },
     }
     for k, v in pairs(overrides or {}) do obs[k] = v end
+    if overrides and overrides.no_modem then obs.modem_host = nil end
     return obs
 end
 
@@ -67,7 +68,7 @@ describe("probe.step", function()
             obs = make_obs({ internet_ok = true }),
             expected_state = nil,
             expected_actions = {
-                { type = "log", kind = "internet", msg = "back (down since since0)" },
+                { type = "log", kind = "internet", state = "back", since = "since0" },
             },
         },
         {
@@ -97,8 +98,8 @@ describe("probe.step", function()
             obs = make_obs({ internet_ok = false }),
             expected_state = { phase = "down", fails = 3, since = "since0" },
             expected_actions = {
-                { type = "log", kind = "internet-down", msg = "since since0; link up, lease up; gateway 198.51.100.1 answers; modem 192.168.100.1 answers; route: default via 198.51.100.1 dev eth0" },
-                { type = "log", kind = "internet-action", msg = "ifup wan" },
+                { type = "log", kind = "internet-down", since = "since0", gateway = "198.51.100.1", gateway_answers = true, modem = "192.168.0.1", modem_answers = true, route = "default via 198.51.100.1 dev eth0" },
+                { type = "log", kind = "internet-action", action = "ifup wan" },
                 { type = "run_action", command = "ifup wan" },
             },
         },
@@ -116,8 +117,8 @@ describe("probe.step", function()
             }),
             expected_state = { phase = "down", fails = 3, since = "since0" },
             expected_actions = {
-                { type = "log", kind = "internet-down", msg = "since since0; link up, lease up; gateway 198.51.100.1 silent; modem 192.168.100.1 silent; route: default via 198.51.100.1 dev eth0 | proto static" },
-                { type = "log", kind = "internet-action", msg = "ifup wan" },
+                { type = "log", kind = "internet-down", since = "since0", gateway = "198.51.100.1", gateway_answers = false, modem = "192.168.0.1", modem_answers = false, route = "default via 198.51.100.1 dev eth0 | proto static" },
+                { type = "log", kind = "internet-action", action = "ifup wan" },
                 { type = "run_action", command = "ifup wan" },
             },
         },
@@ -137,8 +138,28 @@ describe("probe.step", function()
             }),
             expected_state = { phase = "down", fails = 3, since = "since0" },
             expected_actions = {
-                { type = "log", kind = "internet-down", msg = "since since0; link up, lease up; gateway 198.51.100.1 answers; modem 192.168.100.1 silent; route: default via 198.51.100.1 dev eth0" },
-                { type = "log", kind = "internet-action", msg = "ifup wan" },
+                { type = "log", kind = "internet-down", since = "since0", gateway = "198.51.100.1", gateway_answers = true, modem = "192.168.0.1", modem_answers = false, route = "default via 198.51.100.1 dev eth0" },
+                { type = "log", kind = "internet-action", action = "ifup wan" },
+                { type = "run_action", command = "ifup wan" },
+            },
+        },
+        {
+            name = "third failure with no known modem reports a nil modem",
+            state = { phase = "suspect", fails = 2, since = "since0" },
+            obs = make_obs({
+                internet_ok = false,
+                no_modem = true,
+                down_details = {
+                    gateway = "198.51.100.1",
+                    gateway_answers = false,
+                    modem_answers = false,
+                    route = "default via 198.51.100.1 dev eth0",
+                },
+            }),
+            expected_state = { phase = "down", fails = 3, since = "since0" },
+            expected_actions = {
+                { type = "log", kind = "internet-down", since = "since0", gateway = "198.51.100.1", gateway_answers = false, route = "default via 198.51.100.1 dev eth0" },
+                { type = "log", kind = "internet-action", action = "ifup wan" },
                 { type = "run_action", command = "ifup wan" },
             },
         },

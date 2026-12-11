@@ -1,5 +1,14 @@
 #!/bin/sh
 if [ "$1 $2 $3" = "route show default" ]; then
     printf 'default via %s dev eth0 proto static metric 1\n' "${FAKE_GW:-198.51.100.1}"
+    exit 0
+fi
+if [ "$1 $2" = "neigh show" ]; then
+    if [ -e "$FAKE_DIR/neigh-empty" ]; then
+        printf '%s dev eth0 FAILED\n' "$3"
+    else
+        printf '%s dev eth0 lladdr %s REACHABLE\n' "$3" "${FAKE_GW_MAC:-02:00:00:00:00:01}"
+    fi
+    exit 0
 fi
 exit 0

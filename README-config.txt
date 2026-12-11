@@ -151,19 +151,29 @@ LINE-LOG (dropout evidence for the ISP)
 ---------------------------------------------------------
 Source in the repo is src/line-log/, bundled by amalg into build/line-log;
 provision.sh and the deploy-line-log mise task copy that bundle to
-/usr/bin/line-log. /etc/line-log/events.log on flash, kept across sysupgrade. Sources:
+/usr/bin/line-log. Events are JSON lines(cjson) at
+/etc/line-log/events.jsonl on flash, kept across sysupgrade, one object per
+line with a "t" ISO8601 time and a "kind"; the shape per kind is in
+docs/events.schema.json. The old /etc/line-log/events.log is no longer
+appended to and stays as a frozen text archive; the outages projection reads
+both files. Sources:
   wan ifup/ifdown    /etc/hotplug.d/iface/90-line-log
-  modem-log/-boot    cron */5: 'line-log modem' logs in to the modem (the
-                     WAN gateway in router mode, else 192.168.100.1), copies
+  modem-log/-boot    cron */5: 'line-log modem' logs in to the modem, copies
                      new event log entries (modem UTC time kept verbatim) and
                      notes a changed boot time and firmware version (ISP-pushed;
-                     modem-firmware lines). The modem wipes its log on reboot,
+                     modem-firmware events). The modem wipes its log on reboot,
                      so polling is the only way to keep what led up to one.
                      Modem: ROUTER mode
                      (double NAT, on purpose). Its DOCSIS log is hidden in
                      bridge mode and with MAC passthrough (the user login sees
                      System/WAN only; Remote Log syslog also stops in bridge
-                     mode). Go back to bridge once the line is fixed.
+                     mode). Bridge-mode support (192.168.100.1) is dropped:
+                     login happens only when /etc/line-log/modem.mac exists
+                     and the WAN gateway's MAC (ip neigh show <gw> dev eth0,
+                     the lladdr field) equals it, case-insensitively. A
+                     different MAC does nothing; a neighbour entry with no
+                     lladdr logs modem-unreachable/reachable with no login
+                     sent, and the probe then still labels the gateway modem.
   internet-*         cron every minute: 'line-log probe' pings 1.1.1.1/8.8.8.8/
                      9.9.9.9 via eth0 while link and lease are up. After 3 misses
                      it logs whether the gateway and modem answer, runs
@@ -171,11 +181,11 @@ provision.sh and the deploy-line-log mise task copy that bundle to
                      (yes = ISP wanted a fresh lease; no = modem/plant).
   loss               same probe, first ~42 s of each minute: 22 pings every
                      2 s to the ISP gateway (first hop past the modem),
-                     1.1.1.1 and 8.8.8.8 in parallel; a line only when any
-                     are lost, e.g. "203.0.113.1 (isp-gw) 0/22, 1.1.1.1
-                     4/22, ...". Catches on-and-off loss the 3-miss rule
+                     1.1.1.1 and 8.8.8.8 in parallel; an event only when any
+                     are lost, with per-host lost/sent counts and a role
+                     (modem, isp-gw or far). Catches on-and-off loss the 3-miss rule
                      can't. Lost at the gateway too = cable segment. In
-                     router mode the WAN gateway is the modem ("(modem)");
+                     router mode the WAN gateway is the modem (role "modem");
                      the ISP gateway is then hop 2 by traceroute, cached 1 h.
   note               hand-added context (deliberate reboots, reconstructions)
   modem-remotelog    the poll re-pointed the modem's remote log at us
@@ -189,13 +199,18 @@ library logs ~280 B/s of lock/lookup chatter (UTOPIA); that is dropped, so
 the file stays empty while the modem is quiet. After a crash, read its tail.
 Alerts: cron every minute, 'line-log heartbeat' pings the healthchecks.io
 check (60 s period + 60 s grace, email). No ping for ~2 min = an email while
-the line is still down. Each ping's body is the events.log lines added since
-the last ping that
-got through, so the first ping after an outage carries what happened; the
+the line is still down. Each ping's body is the events.jsonl events added since
+the last ping that got through, rendered as human-readable text lines, so
+the first ping after an outage carries what happened; the
 check's page on healthchecks.io shows it. The ping URL is a secret:
 provision.sh writes HC_URL to /etc/line-log/hc.url (0600). The delivered
-offset is /etc/line-log/hc.offset.
-Read it: ssh root@192.168.8.1 cat /etc/line-log/events.log
+offset is /etc/line-log/hc.offset (a byte offset into events.jsonl; it
+resets to 0 when past the end of the file).
+Read it: ssh root@192.168.8.1 cat /etc/line-log/events.jsonl, or classify
+incidents from the laptop with 'mise run outages [YYYY-MM-DD]', which
+fetches events.log then events.jsonl and prints one line per incident
+(modem-crash, lease-stuck, modem-lan-flap, isp-core, line) plus a daily
+noise count for unmatched loss events.
 Login: provision.sh writes MODEM_USER/MODEM_PASS to /etc/line-log/modem.user
 and modem.pass (0600); never in this repo. An account the modem reports with salt "none" logs in
 with the password as typed.
