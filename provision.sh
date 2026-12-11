@@ -54,7 +54,17 @@ kmwan.global.sensitivity=10000
 firewall.@defaults[0].tcp_ecn=2
 gl_timer.reboot.enable=0
 system.@system[0].log_size=1024
+firewall.modem_syslog=rule
+firewall.modem_syslog.name=Allow-Modem-Syslog
+firewall.modem_syslog.src=wan
+firewall.modem_syslog.src_ip=192.168.0.1
+firewall.modem_syslog.proto=udp
+firewall.modem_syslog.dest_port=514
+firewall.modem_syslog.target=ACCEPT
 "
+# firewall.modem_syslog note:
+#   lets the modem (router mode, 192.168.0.1) send its log to modem-syslog on
+#   UDP 514. The wan zone rejects input by default; nothing else is admitted.
 # system note:
 #   logread is a RAM ring buffer, 64 KiB by default. A TP-Link AP on the LAN
 #   renews DHCP every 34 s (firmware bug, ignores lease time), which rolled the
@@ -93,7 +103,7 @@ BSSColorValue=1
 # BssidNum omitted: mtk-wifi-configurator (compiled Lua) overwrites it from UCI interface count
 
 echo "=== Checking connectivity ==="
-if ! ssh_cmd "echo ok" | grep -q ok; then
+if ! grep -q ok <<<"$(ssh_cmd "echo ok")"; then
     echo "Cannot SSH to $ROUTER."
     echo ""
     echo "First-time setup? Enable SSH in GL.iNet web UI (System > Security),"
@@ -167,7 +177,7 @@ for line in $UCI_SETTINGS; do
         if ! $CHECK_ONLY; then
             ssh_cmd "uci set $key='$want'"
             pkg="${key%%.*}"
-            echo "$CHANGED_PACKAGES" | grep -q "$pkg" || CHANGED_PACKAGES="$CHANGED_PACKAGES $pkg"
+            grep -q "$pkg" <<<"$CHANGED_PACKAGES" || CHANGED_PACKAGES="$CHANGED_PACKAGES $pkg"
         fi
     fi
 done
@@ -263,7 +273,7 @@ net.ipv4.tcp_fastopen = 3
 net.netfilter.nf_conntrack_tcp_timeout_established = 3600
 net.netfilter.nf_conntrack_tcp_timeout_time_wait = 30'
 
-if ssh_cmd "cat $SYSCTL_FILE 2>/dev/null" | grep -q "tcp_ecn = 2"; then
+if grep -q "tcp_ecn = 2" <<<"$(ssh_cmd "cat $SYSCTL_FILE 2>/dev/null")"; then
     echo "  OK  $SYSCTL_FILE exists and looks correct"
 else
     fix "$SYSCTL_FILE needs creating/updating"
@@ -429,8 +439,11 @@ echo ""
 
 # --- line-log (timestamped dropout evidence) ---
 # WAN ifup/ifdown via hotplug and the modem's event log via cron, appended to
-# /etc/line-log/events.log on flash. The modem password stays out of this
-# repo: pass MODEM_PASS (the sticker password of the modem's 'user' account).
+# /etc/line-log/events.log on flash. The modem login stays out of this repo:
+# pass MODEM_USER and MODEM_PASS. the modem (since 2026-11-14):
+# both blank, MODEM_USER= MODEM_PASS=, and the modem in router mode (its
+# DOCSIS log is hidden in bridge mode). the modem: MODEM_USER unset ('user'),
+# MODEM_PASS = sticker password.
 echo "=== line-log ==="
 LOCAL_LINELOG="$SCRIPT_DIR/line-log"
 local_hash=$(md5 -r "$LOCAL_LINELOG" | cut -d' ' -f1)
@@ -471,22 +484,72 @@ else
     fix "internet probe missing from crontab"
     $CHECK_ONLY || { ssh_do "echo '$PROBE_CRON_LINE' >> /etc/crontabs/root && /etc/init.d/cron restart" && echo "  Added"; }
 fi
-if [ -n "${MODEM_PASS:-}" ]; then
-    if [ "$(ssh_cmd "cat /etc/line-log/modem.pass 2>/dev/null" || true)" = "$MODEM_PASS" ] && ! ssh_cmd "test -e /etc/line-log/login-failed"; then
-        echo "  OK  modem password set"
+# ${VAR+x}, not -n: the the modem's blank password is set-but-empty.
+if [ -n "${MODEM_PASS+x}" ]; then
+    want_user="${MODEM_USER-user}"
+    have_user=$(ssh_cmd "cat /etc/line-log/modem.user 2>/dev/null || echo user" || true)
+    if [ "$(ssh_cmd "cat /etc/line-log/modem.pass 2>/dev/null" || echo "<missing>")" = "$MODEM_PASS" ] &&
+        [ "$have_user" = "$want_user" ] && ! ssh_cmd "test -e /etc/line-log/login-failed"; then
+        echo "  OK  modem login set (user '${want_user}')"
     else
-        fix "modem password unset, changed, or locked out after a failed login"
+        fix "modem login unset, changed, or locked out after a failed login"
         if ! $CHECK_ONLY; then
-            printf %s "$MODEM_PASS" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/modem.pass && rm -f /etc/line-log/login-failed" 2>/dev/null && echo "  Written"
+            printf %s "$MODEM_PASS" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/modem.pass" 2>/dev/null &&
+                printf %s "$want_user" | ssh "$ROUTER" "umask 077 && cat > /etc/line-log/modem.user && rm -f /etc/line-log/login-failed" 2>/dev/null &&
+                echo "  Written"
         fi
     fi
-elif ssh_cmd "test -s /etc/line-log/modem.pass"; then
-    echo "  OK  modem password present (MODEM_PASS unset, not compared)"
+elif ssh_cmd "test -e /etc/line-log/modem.pass"; then
+    echo "  OK  modem login present (MODEM_PASS unset, not compared)"
 else
-    fix "no modem password on the router"
-    $CHECK_ONLY || unresolved "re-run with MODEM_PASS=<modem sticker password> to enable modem polling"
+    fix "no modem login on the router"
+    $CHECK_ONLY || unresolved "re-run with MODEM_USER=<user> MODEM_PASS=<password> (the modem: both empty) to enable modem polling"
 fi
-ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_PASS"
+ssh_cmd "test -e /etc/line-log/login-failed" && unresolved "line-log stopped after a failed modem login; re-run with the right MODEM_USER/MODEM_PASS"
+# modem-syslog: the modem's log messages as they happen, so a crash keeps
+# its last words (the modem wipes its own log on restart). 'line-log modem'
+# points the modem at us; the firewall rule above admits it.
+LOCAL_MSYSLOG="$SCRIPT_DIR/modem-syslog"
+local_hash=$(md5 -r "$LOCAL_MSYSLOG" | cut -d' ' -f1)
+remote_hash=$(ssh_cmd "md5sum /usr/bin/modem-syslog" | cut -d' ' -f1 || true)
+MSYSLOG_INIT="/etc/init.d/modem-syslog"
+MSYSLOG_INIT_CONTENT='#!/bin/sh /etc/rc.common
+START=95
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/eco /usr/bin/modem-syslog
+    procd_set_param respawn
+    procd_close_instance
+}'
+msyslog_restart=false
+if [ "$local_hash" = "$remote_hash" ]; then
+    echo "  OK  /usr/bin/modem-syslog is current"
+else
+    fix "modem-syslog differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
+    if ! $CHECK_ONLY; then
+        scp -O "$LOCAL_MSYSLOG" "$ROUTER:/usr/bin/modem-syslog" 2>/dev/null && ssh_do "chmod +x /usr/bin/modem-syslog" && echo "  Deployed"
+        msyslog_restart=true
+    fi
+fi
+if [ "$(ssh_cmd "cat $MSYSLOG_INIT 2>/dev/null" || true)" = "$MSYSLOG_INIT_CONTENT" ] && ssh_cmd "test -L /etc/rc.d/S95modem-syslog"; then
+    echo "  OK  modem-syslog service installed and enabled"
+else
+    fix "modem-syslog service missing, outdated or not enabled"
+    if ! $CHECK_ONLY; then
+        echo "$MSYSLOG_INIT_CONTENT" | ssh "$ROUTER" "cat > $MSYSLOG_INIT && chmod +x $MSYSLOG_INIT" 2>/dev/null
+        ssh_do "$MSYSLOG_INIT enable" && echo "  Installed and enabled"
+        msyslog_restart=true
+    fi
+fi
+if $msyslog_restart; then
+    ssh_do "$MSYSLOG_INIT restart" && echo "  Restarted"
+elif ssh_cmd "netstat -lnu 2>/dev/null | grep -q ':514 '"; then
+    echo "  OK  modem-syslog listening on UDP 514"
+else
+    fix "modem-syslog not listening on UDP 514"
+    $CHECK_ONLY || { ssh_do "$MSYSLOG_INIT restart" && echo "  Restarted"; }
+fi
 # Heartbeat to healthchecks.io: an email ~2 min into a dropout. The check is
 # 'gl-mt3000 line' in seanfloyd-infra (tofu/healthchecks.tf); its ping URL is
 # a secret, so pass it as HC_URL like MODEM_PASS. flock: a ping that retries
@@ -607,13 +670,13 @@ echo ""
 # any path in it rides along in the config backup. Verified on the 4.8.1 ->
 # 4.11.0 flash: setup-link, its boot state and the Ookla binary all vanished.
 echo "=== Sysupgrade Keep List ==="
-KEEP_PATHS="/usr/bin/setup-link /etc/init.d/setup-link /etc/rc.d/S99setup-link /etc/setup-link.last /etc/sysctl.d/99-latency-tuning.conf /usr/bin/speedtest /root/README-config.txt /usr/bin/line-log /etc/hotplug.d/iface/90-line-log /etc/line-log/ /etc/crontabs/root"
+KEEP_PATHS="/usr/bin/setup-link /etc/init.d/setup-link /etc/rc.d/S99setup-link /etc/setup-link.last /etc/sysctl.d/99-latency-tuning.conf /usr/bin/speedtest /root/README-config.txt /usr/bin/line-log /etc/hotplug.d/iface/90-line-log /etc/line-log/ /etc/crontabs/root /usr/bin/modem-syslog /etc/init.d/modem-syslog /etc/rc.d/S95modem-syslog"
 keep_missing=""
 for kp in $KEEP_PATHS; do
     ssh_cmd "grep -qxF '$kp' /etc/sysupgrade.conf 2>/dev/null" || keep_missing="$keep_missing $kp"
 done
 if [ -z "$keep_missing" ]; then
-    echo "  OK  /etc/sysupgrade.conf lists setup-link, its state, sysctl file, speedtest, line-log"
+    echo "  OK  /etc/sysupgrade.conf lists setup-link, its state, sysctl file, speedtest, line-log, modem-syslog"
 else
     fix "/etc/sysupgrade.conf missing:$keep_missing"
     if ! $CHECK_ONLY; then

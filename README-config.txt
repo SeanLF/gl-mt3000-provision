@@ -1,6 +1,6 @@
 GL-MT3000 - Configuration Notes
 ====================================================
-Last updated: 2026-09-10 (running 4.11.0 beta1)
+Last updated: 2026-11-22 (running 4.11.1 release3)
 
 LOCATION-SPECIFIC (example: FTTH via ISP router -- update when travelling)
 ---------------------------------------------------------
@@ -24,7 +24,7 @@ SQM/CAKE (managed by setup-link script):
   from the last apply/off at this place and offered as the interactive
   default; without a tty arrive assumes ethernet (an ADSL profile must not
   follow you to a hotel).
-  Why: this DOCSIS 3.1 line (the modem, PIE AQM on the modem's
+  Why: this DOCSIS 3.1 line (the modem then, the modem since 2026-11-14; PIE AQM on the modem's
   upstream) bloats a moderate +25-47 ms unshaped and delivers ~100-105 Mbps,
   so the old ">100 = unshaped" rule chose wrong here; a clean fibre line
   still goes unshaped. Measured on the router, 18 pings to 1.1.1.1 during a
@@ -156,6 +156,36 @@ Web UI alternative: Internet > Repeater.
 auto=2 means it only scans when ethernet WAN is down.
 When you plug ethernet back in, it idles automatically.
 
+FLASH RECORD: 4.11.0 release3 -> 4.11.1 release3 (2026-11-22, at home, sysupgrade keep-settings)
+---------------------------------------------------------
+Why: GL.iNet security notice 2026-11-20 (cloud remote-management abuse
+  installed malware on some routers; GoodCloud was never bound here). Image
+  from fw.gl-inet.com/firmware/mt3000/release/list-sha256.txt, sha256
+  d511cc5c...795da, 'sysupgrade -T' OK. Down 21:01:27 -> wan ifup 21:03:10.
+Pre-flash indicators all clean (from the notice and 4.11.1's own cleanup,
+  /etc/uci-defaults/00-system-check): no 'crond -i /tmp/.log' process, no
+  /etc/config/.gl/boot.sh, no /etc/glinet/.cache/{watch,wake,rtty_keep}.sh
+  in cron or rc.local, /etc/init.d/urandom_seed identical to /rom.
+Static diff vs 4.11.0: same kernel 5.4.211 and OpenWrt base; adds HaLow
+  (morse) drivers, wpad, umdns, mdns refresh in rc.local; gl-repeater
+  uci-defaults only changes MAC selection. lua5.4, eco.hash.hmac, fping,
+  gl_speedtest all still present; keep list carried line-log, modem-syslog,
+  setup-link and the crontab through untouched.
+First boot reset, put back by provision.sh: WiFi .dat tuning (TWT,
+  airtime fairness, BSS colour), opkg tcpdump/mtr, repeater auto 2 -> 1.
+  Tailscale fell back to the ROM's 1.92.5 (overlay 1.104.7 not kept). The
+  admin console's Update then failed: "failed to find cmd/tailscale binary:
+  tailscale executable not found in expected place". tailscaled's remote
+  update only looks for /usr/bin/tailscale next to /usr/sbin/tailscaled, and
+  the ROM ships one combined binary with /usr/sbin/tailscale -> tailscaled.
+  Don't just symlink /usr/bin/tailscale to tailscaled for it: the updater
+  resolves its own path through the link and could overwrite the daemon.
+  Fixed by hand like GL's updater: pkgs.tailscale.com tailscale_1.104.7_arm64
+  .tgz (sha256 checked), CLI -> /usr/bin/tailscale, daemon ->
+  /usr/sbin/tailscaled, ln -sf /usr/bin/tailscale /usr/sbin/tailscale.
+  Admin-console updates should work from then on (until the next flash).
+  provision.sh sets repeater disabled=0; set back to 1 by hand (known drift).
+
 FLASH RECORD: 4.8.1 -> 4.11.0 beta1 (2026-09-10, at home, sysupgrade keep-settings)
 ---------------------------------------------------------
 What first boot did, as predicted by the static diff below:
@@ -243,12 +273,18 @@ LINE-LOG (dropout evidence for the ISP, since 2026-10-01)
 ---------------------------------------------------------
 /etc/line-log/events.log on flash, kept across sysupgrade. Sources:
   wan ifup/ifdown    /etc/hotplug.d/iface/90-line-log
-  modem-log/-boot    cron */5: 'line-log modem' logs in to the bridge-mode
-                     modem (192.168.100.1, 'user' account), copies new event
-                     log entries (modem UTC time kept verbatim) and notes a
-                     changed boot time and firmware version (ISP-pushed;
+  modem-log/-boot    cron */5: 'line-log modem' logs in to the modem (the
+                     WAN gateway in router mode, else 192.168.100.1), copies
+                     new event log entries (modem UTC time kept verbatim) and
+                     notes a changed boot time and firmware version (ISP-pushed;
                      modem-firmware lines). The modem wipes its log on reboot,
                      so polling is the only way to keep what led up to one.
+                     Modem since 2026-11-14: the modem, user login,
+                     ROUTER mode (double NAT, on purpose). Its DOCSIS log is
+                     hidden in bridge mode and with MAC passthrough (blank
+                     login sees System/WAN only; Remote Log syslog also stops
+                     in bridge mode). Go back to bridge once the line is fixed.
+                     Before: the modem, bridge mode, 'user' + sticker password.
   internet-*         cron every minute: 'line-log probe' pings 1.1.1.1/8.8.8.8/
                      9.9.9.9 via eth0 while link and lease are up. After 3 misses
                      it logs whether the gateway and modem answer, runs
@@ -259,8 +295,19 @@ LINE-LOG (dropout evidence for the ISP, since 2026-10-01)
                      1.1.1.1 and 8.8.8.8 in parallel; a line only when any
                      are lost, e.g. "203.0.113.1 (isp-gw) 0/22, 1.1.1.1
                      4/22, ...". Catches on-and-off loss the 3-miss rule
-                     can't. Lost at the gateway too = cable segment.
+                     can't. Lost at the gateway too = cable segment. In
+                     router mode the WAN gateway is the modem ("(modem)");
+                     the ISP gateway is then hop 2 by traceroute, cached 1 h.
   note               hand-added context (deliberate reboots, reconstructions)
+  modem-remotelog    the poll re-pointed the modem's remote log at us
+Modem syslog: the the modem wipes its own log on restart and records no reason
+(2026-11-19 it hung ~45 s and restarted, leaving nothing). So the 5-min poll
+keeps the modem's remote log (/api/v1/remotelog) on, sent to our WAN address
+on UDP 514, and modem-syslog (procd service, runs under /usr/bin/eco) writes
+what arrives to /etc/line-log/modem-syslog.log, rotated to .1 at 256 KiB.
+Firewall rule Allow-Modem-Syslog admits 192.168.0.1 only. The modem's config
+library logs ~280 B/s of lock/lookup chatter (UTOPIA); that is dropped, so
+the file stays empty while the modem is quiet. After a crash, read its tail.
 Alerts: cron every minute, 'line-log heartbeat' pings the healthchecks.io
 check 'gl-mt3000 line' (seanfloyd-infra tofu/healthchecks.tf; 60 s period +
 60 s grace, email). No ping for ~2 min = an email while the line is still
@@ -270,10 +317,12 @@ check's page on healthchecks.io shows it. The ping URL is a secret:
 provision.sh writes HC_URL to /etc/line-log/hc.url (0600). The delivered
 offset is /etc/line-log/hc.offset.
 Read it: ssh root@192.168.8.1 cat /etc/line-log/events.log
-Password: provision.sh writes MODEM_PASS to /etc/line-log/modem.pass (0600);
-never in this repo. One rejected login (not a timeout) creates /etc/line-log/login-failed and
+Login: provision.sh writes MODEM_USER/MODEM_PASS to /etc/line-log/modem.user
+and modem.pass (0600); never in this repo. the modem: MODEM_USER= MODEM_PASS=
+.
+One rejected login (not a timeout) creates /etc/line-log/login-failed and
 polling stops (the modem counts failures toward a lockout) until provision.sh
-runs again with the right MODEM_PASS.
+runs again with the right login.
 Hashing: PBKDF2 via GL's lua-eco (eco.hash.hmac/sha256) under lua5.4;
 openssl 1.1.1q has no 'kdf'. 'line-log selftest' runs the RFC 7914 vector
 and provision.sh flags a firmware that drops eco.
