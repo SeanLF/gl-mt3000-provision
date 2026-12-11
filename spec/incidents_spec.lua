@@ -328,14 +328,29 @@ end)
 describe("incidents modem-crash end at or after start", function()
     setup(function() fake.reset() end)
 
-    it("starts at the ifdown when it precedes boot_epoch and ends at the ifup", function()
+    it("starts at the ifdown before boot_epoch and ends at the first ifup after it", function()
         local lines = incidents.project({
             { t = T("03:57:00"), kind = "wan", action = "ifdown" },
             { t = T("03:57:30"), kind = "wan", action = "ifup" },
+            { t = T("03:59:00"), kind = "wan", action = "ifup" },
             { t = T("04:00:00"), kind = "modem-boot", boot_epoch = 1767326280, uptime_s = 120 },
         })
         assert.are.equal(1, #lines)
-        assert.truthy(has(lines, T("03:57:00") .. " " .. T("03:57:30") .. " 30s modem-crash"))
+        assert.truthy(has(lines, T("03:57:00") .. " " .. T("03:59:00") .. " 2m modem-crash"))
+    end)
+
+    it("lists one crash when the loss pass and the boot pass see the same ifdown", function()
+        local lines = incidents.project({
+            loss("03:56:50", hosts(22, 22, 22, 22)),
+            { t = T("03:57:00"), kind = "wan", action = "ifdown" },
+            { t = T("03:59:00"), kind = "wan", action = "ifup" },
+            { t = T("04:00:00"), kind = "modem-boot", boot_epoch = 1767326280, uptime_s = 120 },
+        })
+        local crashes = 0
+        for _, l in ipairs(lines) do
+            if l:find("modem-crash", 1, true) then crashes = crashes + 1 end
+        end
+        assert.are.equal(1, crashes)
     end)
 
     it("does not end at an ifup before boot_epoch when there is no ifdown", function()
@@ -372,14 +387,37 @@ describe("incidents modem-log epoch window", function()
     end)
 end)
 
+describe("incidents modem-log old but valid time", function()
+    setup(function() fake.reset() end)
+
+    it("keeps a days-old modem_time copied by a late poll", function()
+        local lines = incidents.project({
+            { t = T("03:00:00"), kind = "modem-log", modem_time = "2025-12-28 10:00:00 UTC",
+                id = "4", level = "5", text = "T3 time-out occurred while sending" },
+        })
+        assert.are.equal(1, #lines)
+        assert.truthy(has(lines, "2025-12-28"))
+    end)
+end)
+
 describe("incidents lease-stuck action time from after_s", function()
     setup(function() fake.reset() end)
 
-    it("accepts a back whose after_s puts the action within 120 s despite an early action event", function()
+    it("rejects a back whose after_s matches no logged action", function()
         local lines = incidents.project({
             down_ev("03:00:00", "02:58:00"),
             action_ev("03:00:05"),
             back_ev("03:10:00", "02:58:00", 30),
+        })
+        assert.is_false(has(lines, "lease-stuck"))
+    end)
+
+    it("pairs with the logged action that after_s points at", function()
+        local lines = incidents.project({
+            down_ev("03:00:00", "02:58:00"),
+            action_ev("03:00:05"),
+            action_ev("03:04:00"),
+            back_ev("03:04:30", "02:58:00", 30),
         })
         assert.are.equal(1, #lines)
         assert.truthy(has(lines, "lease-stuck"))

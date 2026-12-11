@@ -150,6 +150,7 @@ local function add_incident(list, cls, start_t, start_e, end_t, end_e, parts)
 end
 
 local finish
+local MODEM_CLOCK_FLOOR = 1577836800
 
 function M.project(input, since)
     local wrappers = {}
@@ -160,7 +161,7 @@ function M.project(input, since)
             local t_epoch = M.parse_epoch(ev.t)
             if ev.kind == "modem-log" and ev.modem_time then
                 local mt_epoch = M.parse_epoch(ev.modem_time)
-                if mt_epoch and t_epoch and mt_epoch >= t_epoch - 86400 and mt_epoch <= t_epoch + 300 then
+                if mt_epoch and t_epoch and mt_epoch >= MODEM_CLOCK_FLOOR and mt_epoch <= t_epoch + 300 then
                     epoch = mt_epoch
                     display_t = M.format_epoch(epoch, ev.t)
                 end
@@ -181,6 +182,13 @@ function M.project(input, since)
         end
         return nil
     end
+    local function find_last(pred, lo, hi)
+        local found = nil
+        for _, w in ipairs(wrappers) do
+            if w.epoch >= lo and w.epoch <= hi and pred(w) then found = w end
+        end
+        return found
+    end
     local boots = {}
     for _, w in ipairs(wrappers) do
         if w.ev.kind == "modem-boot" then boots[#boots + 1] = w end
@@ -188,16 +196,19 @@ function M.project(input, since)
     for _, w in ipairs(boots) do
         if not consumed[w] then
             local base_e = w.ev.boot_epoch or w.epoch
-            local down_w = find_first(function(x)
-                return x.ev.kind == "wan" and x.ev.action == "ifdown"
-            end, base_e - 120, base_e + 300)
+            local down_w = find_last(function(x)
+                return x.ev.kind == "wan" and x.ev.action == "ifdown" and not consumed[x]
+            end, base_e - 120, base_e)
             local start_e = base_e
-            if down_w and down_w.epoch < start_e then start_e = down_w.epoch end
+            if down_w then start_e = down_w.epoch end
             local start_t = w.ev.t
             if w.ev.boot_epoch or start_e < w.epoch then start_t = M.format_epoch(start_e, w.ev.t) end
             local end_w = find_first(function(x)
-                return x.ev.kind == "wan" and x.ev.action == "ifup" or x.ev.kind == "modem-reachable"
-            end, start_e, base_e + 300)
+                return (x.ev.kind == "wan" and x.ev.action == "ifup" or x.ev.kind == "modem-reachable")
+                    and not consumed[x]
+            end, base_e, base_e + 300)
+            if down_w then consumed[down_w] = true end
+            if end_w then consumed[end_w] = true end
             local end_t, end_e = start_t, start_e
             if end_w then end_t, end_e = end_w.ev.t, end_w.epoch end
             add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e,
@@ -230,7 +241,8 @@ end
 finish = function(wrappers, consumed, incidents, find_first, boots)
     for _, w in ipairs(wrappers) do
         if w.ev.kind == "internet-down" and not consumed[w] and w.ev.gateway_answers == false then
-            local back, action_ev, blocked = nil, nil, false
+            local back, blocked = nil, false
+            local actions = {}
             local seen_w = false
             for _, x in ipairs(wrappers) do
                 if x == w then
@@ -241,17 +253,24 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
                     elseif x.ev.kind == "internet" and x.ev.state == "still-down" then
                         blocked = true
                     else
-                        if x.ev.kind == "internet-action" and not action_ev and not consumed[x] then action_ev = x end
+                        if x.ev.kind == "internet-action" and not consumed[x] then actions[#actions + 1] = x end
                         if x.ev.kind == "internet" and x.ev.state == "back" and not consumed[x] then back = x end
                     end
                 end
             end
             if back and not blocked then
-                local action_t, action_name
+                local action_ev, action_t, action_name
                 if back.ev.after_s ~= nil then
-                    action_t = back.epoch - back.ev.after_s
-                    action_name = back.ev.action or (action_ev and action_ev.ev.action)
-                elseif action_ev then
+                    local implied = back.epoch - back.ev.after_s
+                    for _, a in ipairs(actions) do
+                        if math.abs(a.epoch - implied) <= 30 then action_ev = a end
+                    end
+                    if action_ev then
+                        action_t = implied
+                        action_name = back.ev.action or action_ev.ev.action
+                    end
+                elseif actions[1] then
+                    action_ev = actions[1]
                     action_t = action_ev.epoch
                     action_name = action_ev.ev.action
                 end
