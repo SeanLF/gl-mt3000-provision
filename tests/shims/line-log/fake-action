@@ -1,0 +1,3 @@
+#!/bin/sh
+printf '%s %s\n' "$0" "$*" >> "$FAKE_DIR/actions"
+touch "$FAKE_DIR/ping-ok"

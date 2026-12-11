@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Fail on any code comment that is not a tool directive"
 set -euo pipefail
-lua=(line-log modem-syslog)
-other=(provision.sh setup-link mise.toml lefthook.yml tests/*.bats tests/shims/*/* mise/tasks/*)
+lua=(src/line-log/main.lua src/line-log/ll/*.lua spec/*.lua modem-syslog)
+mapfile -t shims < <(find tests/shims -type f)
+other=(provision.sh setup-link mise.toml lefthook.yml tests/*.bats "${shims[@]}" mise/tasks/*)
 directive='^[^:]+:1:#!|^[^:]+:[0-9]+:\s*#(MISE|USAGE) |^[^:]+:[0-9]+:\s*# shellcheck '
 found=$(
     {

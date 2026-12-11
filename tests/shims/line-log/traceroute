@@ -1,0 +1,13 @@
+#!/bin/sh
+last=
+for a in "$@"; do
+    last="$a"
+done
+case " $* " in
+    *" -f "*)
+        printf 'traceroute to %s\n 1 192.168.0.1 1 ms\n 2 198.51.100.254 1 ms\n' "$last"
+        ;;
+    *)
+        printf 'traceroute to %s\n 1 192.168.0.1 1 ms\n 2 198.51.100.254 1 ms\n 3 * * *\n' "$last"
+        ;;
+esac

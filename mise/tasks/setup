@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Install the pinned Lua rocks used on the Mac into lua_modules"
+set -euo pipefail
+luarocks --tree lua_modules install busted 2.3.0-1
+luarocks --tree lua_modules install amalg 0.8-1
+luarocks --tree lua_modules install lua-cjson 2.1.0.10-1

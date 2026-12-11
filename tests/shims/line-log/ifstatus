@@ -1,0 +1,2 @@
+#!/bin/sh
+printf 'up=%s\nnexthop=%s\naddress=%s\n' "${FAKE_WAN_UP:-true}" "${FAKE_GW:-198.51.100.1}" "${FAKE_WAN_ADDR:-203.0.113.10}"
