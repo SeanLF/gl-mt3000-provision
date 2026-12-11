@@ -1,10 +1,10 @@
 pre-commit:
   commands:
     lint:
-      glob: "{provision.sh,setup-link,modem-syslog,src/**,spec/**,mise/tasks/*}"
+      glob: "{router/setup-link,router/modem-syslog,router/init.d/*,router/hotplug.d/*,router/sysctl.d/*,src/**,spec/**,mise/tasks/*,deploy/**/*.py}"
       run: mise run lint
     test:
-      glob: "{setup-link,src/**,spec/**,tests/**}"
+      glob: "{router/setup-link,src/**,spec/**,tests/**,deploy/**}"
       run: mise run test
     comments:
       run: mise run comments

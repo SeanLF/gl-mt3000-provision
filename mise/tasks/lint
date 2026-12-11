@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 #MISE description="shellcheck + shfmt on the shell scripts, luac syntax check on the line-log sources"
 set -euo pipefail
-shellcheck -S warning provision.sh setup-link mise/tasks/*
-shfmt -d -i 4 -ci provision.sh setup-link mise/tasks/*
-luac -p src/line-log/main.lua src/line-log/ll/*.lua modem-syslog
+shellcheck -S warning router/setup-link mise/tasks/*
+shellcheck -S warning --exclude=SC2034 router/init.d/setup-link router/init.d/modem-syslog
+shellcheck -S warning --exclude=SC2148 router/hotplug.d/90-line-log
+shfmt -d -i 4 -ci router/setup-link router/init.d/setup-link router/init.d/modem-syslog router/hotplug.d/90-line-log mise/tasks/*
+luac -p src/line-log/main.lua src/line-log/ll/*.lua router/modem-syslog
+ruff format --check deploy
+ruff check deploy

@@ -1,0 +1,2 @@
+[ "$INTERFACE" = wan ] || exit 0
+case "$ACTION" in ifup | ifdown) /usr/bin/line-log wan "$ACTION" ;; esac

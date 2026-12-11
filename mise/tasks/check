@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Dry-run provisioning against the router (exit 1 if anything would change)"
+#MISE description="Dry-run the pyinfra deploy against the router (exit 1 if anything would change)"
 #MISE depends=["build"]
 set -euo pipefail
-./provision.sh --check
+plan_file="$(mktemp)"
+trap 'rm -f "$plan_file"' EXIT
+if ! (cd deploy && uv run pyinfra inventories/parents.py deploy.py --dry); then
+    exit 1
+fi
+(cd deploy && uv run pyinfra inventories/parents.py deploy.py --dry --json >"$plan_file")
+uv run --project deploy python -c 'import json, sys; plan = json.load(open(sys.argv[1])); sys.exit(1 if any(op["hosts_with_change"] for op in plan["plan"]) else 0)' "$plan_file"
