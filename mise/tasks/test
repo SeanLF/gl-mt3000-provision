@@ -3,6 +3,6 @@
 #MISE depends=["build"]
 set -euo pipefail
 eval "$(luarocks --tree lua_modules path)"
-export LUA_PATH="$PWD/tests/shims/line-log/lua/?.lua;${LUA_PATH:-};$PWD/tests/shims/line-log/lua-fallback/?.lua;$PWD/src/line-log/?.lua;;"
+export LUA_PATH="$PWD/tests/shims/line-log/lua/?.lua;${LUA_PATH:-};$PWD/src/line-log/?.lua;;"
 bats tests/
 timeout 120 busted spec/
