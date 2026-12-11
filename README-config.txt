@@ -223,3 +223,9 @@ Manual checks if provisioning by hand:
   8. tailscale version | head -1; tailscaled --version   (should match)
   9. ls /usr/bin/speedtest /usr/lib/lua/luci/sys/zoneinfo/tzdata.lua  (extras)
  10. uci get sqm.@queue[0].interface   (eth1; provision.sh reorders if not)
+
+WORKING ON THIS REPO
+---------------------------------------------------------
+Tools are pinned in mise.toml; tasks live in mise/tasks/ (mise tasks lists
+them). The pre-commit hook needs a per-clone opt-in:
+  git config --local hooks.lefthook true
