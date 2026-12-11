@@ -96,7 +96,7 @@ if [ -f "$PUBKEY_FILE" ]; then
     else
         fix "SSH key not in authorized_keys"
         if ! $CHECK_ONLY; then
-            echo "$pubkey" | ssh "$ROUTER" "cat >> /etc/dropbear/authorized_keys" 2>/dev/null
+            echo "$pubkey" | ssh "$ROUTER" "cat >> /etc/dropbear/authorized_keys" 2>/dev/null || unresolved "ERROR: installing the SSH key failed"
             echo "  Installed"
         fi
     fi
@@ -120,7 +120,7 @@ for line in $UCI_SETTINGS; do
     else
         fix "$key: $current -> $want"
         if ! $CHECK_ONLY; then
-            ssh_cmd "uci set $key='$want'"
+            ssh_do "uci set $key='$want'"
             pkg="${key%%.*}"
             grep -q "$pkg" <<<"$CHANGED_PACKAGES" || CHANGED_PACKAGES="$CHANGED_PACKAGES $pkg"
         fi
@@ -214,7 +214,7 @@ if grep -q "tcp_ecn = 2" <<<"$(ssh_cmd "cat $SYSCTL_FILE 2>/dev/null")"; then
 else
     fix "$SYSCTL_FILE needs creating/updating"
     if ! $CHECK_ONLY; then
-        echo "$SYSCTL_CONTENT" | ssh "$ROUTER" "cat > $SYSCTL_FILE" 2>/dev/null
+        echo "$SYSCTL_CONTENT" | ssh "$ROUTER" "cat > $SYSCTL_FILE" 2>/dev/null || unresolved "ERROR: writing $SYSCTL_FILE failed"
         ssh_cmd "sysctl -p $SYSCTL_FILE" >/dev/null
         echo "  Written and applied"
     fi
@@ -320,8 +320,8 @@ if [ -f "$LOCAL_SCRIPT" ]; then
     else
         fix "setup-link differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
         if ! $CHECK_ONLY; then
-            scp -O "$LOCAL_SCRIPT" "$ROUTER:/usr/bin/setup-link" 2>/dev/null
-            ssh_cmd "chmod +x /usr/bin/setup-link"
+            scp -O "$LOCAL_SCRIPT" "$ROUTER:/usr/bin/setup-link" 2>/dev/null || unresolved "ERROR: copying setup-link failed"
+            ssh_do "chmod +x /usr/bin/setup-link"
             echo "  Deployed"
         fi
     fi
@@ -351,7 +351,7 @@ if [ "$remote_init" = "$INIT_CONTENT" ]; then
 else
     fix "Init script missing or outdated"
     if ! $CHECK_ONLY; then
-        echo "$INIT_CONTENT" | ssh "$ROUTER" "cat > $INIT_SCRIPT && chmod +x $INIT_SCRIPT" 2>/dev/null
+        echo "$INIT_CONTENT" | ssh "$ROUTER" "cat > $INIT_SCRIPT && chmod +x $INIT_SCRIPT" 2>/dev/null || unresolved "ERROR: writing $INIT_SCRIPT failed"
         ssh_cmd "$INIT_SCRIPT enable"
         echo "  Installed and enabled"
     fi
@@ -360,14 +360,17 @@ echo ""
 
 echo "=== line-log ==="
 LOCAL_LINELOG="$SCRIPT_DIR/build/line-log"
-local_hash=$(md5 -r "$LOCAL_LINELOG" | cut -d' ' -f1)
+(cd "$SCRIPT_DIR" && mise run build >/dev/null 2>&1) || unresolved "ERROR: mise run build failed; line-log not checked"
+local_hash=$(md5 -r "$LOCAL_LINELOG" 2>/dev/null | cut -d' ' -f1 || true)
 remote_hash=$(ssh_cmd "md5sum /usr/bin/line-log" | cut -d' ' -f1 || true)
-if [ "$local_hash" = "$remote_hash" ]; then
+if [ -z "$local_hash" ]; then
+    unresolved "ERROR: $LOCAL_LINELOG missing"
+elif [ "$local_hash" = "$remote_hash" ]; then
     echo "  OK  /usr/bin/line-log is current"
 else
     fix "line-log differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
     if ! $CHECK_ONLY; then
-        scp -O "$LOCAL_LINELOG" "$ROUTER:/usr/bin/line-log" 2>/dev/null && ssh_do "chmod +x /usr/bin/line-log" && echo "  Deployed"
+        { scp -O "$LOCAL_LINELOG" "$ROUTER:/usr/bin/line-log" 2>/dev/null && ssh_do "chmod +x /usr/bin/line-log" && echo "  Deployed"; } || unresolved "ERROR: copying line-log failed"
     fi
 fi
 if ! $CHECK_ONLY || [ "$local_hash" = "$remote_hash" ]; then
@@ -380,7 +383,7 @@ if [ "$(ssh_cmd "cat $HOTPLUG_FILE 2>/dev/null" || true)" = "$HOTPLUG_CONTENT" ]
     echo "  OK  WAN hotplug hook installed"
 else
     fix "WAN hotplug hook missing or outdated"
-    $CHECK_ONLY || { echo "$HOTPLUG_CONTENT" | ssh "$ROUTER" "cat > $HOTPLUG_FILE" 2>/dev/null && echo "  Installed"; }
+    $CHECK_ONLY || { { echo "$HOTPLUG_CONTENT" | ssh "$ROUTER" "cat > $HOTPLUG_FILE" 2>/dev/null && echo "  Installed"; } || unresolved "ERROR: writing $HOTPLUG_FILE failed"; }
 fi
 CRON_LINE="*/5 * * * * /usr/bin/line-log modem"
 if ssh_cmd "grep -qxF '$CRON_LINE' /etc/crontabs/root"; then
@@ -407,7 +410,7 @@ if [ -n "${MODEM_PASS+x}" ]; then
         if ! $CHECK_ONLY; then
             printf %s "$MODEM_PASS" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/modem.pass" 2>/dev/null &&
                 printf %s "$want_user" | ssh "$ROUTER" "umask 077 && cat > /etc/line-log/modem.user && rm -f /etc/line-log/login-failed" 2>/dev/null &&
-                echo "  Written"
+                echo "  Written" || unresolved "ERROR: writing the modem login failed"
         fi
     fi
 elif ssh_cmd "test -e /etc/line-log/modem.pass"; then
@@ -436,7 +439,7 @@ if [ "$local_hash" = "$remote_hash" ]; then
 else
     fix "modem-syslog differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
     if ! $CHECK_ONLY; then
-        scp -O "$LOCAL_MSYSLOG" "$ROUTER:/usr/bin/modem-syslog" 2>/dev/null && ssh_do "chmod +x /usr/bin/modem-syslog" && echo "  Deployed"
+        { scp -O "$LOCAL_MSYSLOG" "$ROUTER:/usr/bin/modem-syslog" 2>/dev/null && ssh_do "chmod +x /usr/bin/modem-syslog" && echo "  Deployed"; } || unresolved "ERROR: copying modem-syslog failed"
         msyslog_restart=true
     fi
 fi
@@ -445,7 +448,7 @@ if [ "$(ssh_cmd "cat $MSYSLOG_INIT 2>/dev/null" || true)" = "$MSYSLOG_INIT_CONTE
 else
     fix "modem-syslog service missing, outdated or not enabled"
     if ! $CHECK_ONLY; then
-        echo "$MSYSLOG_INIT_CONTENT" | ssh "$ROUTER" "cat > $MSYSLOG_INIT && chmod +x $MSYSLOG_INIT" 2>/dev/null
+        echo "$MSYSLOG_INIT_CONTENT" | ssh "$ROUTER" "cat > $MSYSLOG_INIT && chmod +x $MSYSLOG_INIT" 2>/dev/null || unresolved "ERROR: writing $MSYSLOG_INIT failed"
         ssh_do "$MSYSLOG_INIT enable" && echo "  Installed and enabled"
         msyslog_restart=true
     fi
@@ -470,7 +473,7 @@ if [ -n "${HC_URL:-}" ]; then
         echo "  OK  heartbeat URL set"
     else
         fix "heartbeat URL unset or changed"
-        $CHECK_ONLY || { printf %s "$HC_URL" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/hc.url" 2>/dev/null && echo "  Written"; }
+        $CHECK_ONLY || { { printf %s "$HC_URL" | ssh "$ROUTER" "mkdir -p /etc/line-log && umask 077 && cat > /etc/line-log/hc.url" 2>/dev/null && echo "  Written"; } || unresolved "ERROR: writing hc.url failed"; }
     fi
 elif ssh_cmd "test -s /etc/line-log/hc.url"; then
     echo "  OK  heartbeat URL present (HC_URL unset, not compared)"
@@ -490,7 +493,7 @@ if [ -f "$LOCAL_README" ]; then
     else
         fix "README-config.txt differs (local: ${local_hash:0:8}, remote: ${remote_hash:0:8})"
         if ! $CHECK_ONLY; then
-            scp -O "$LOCAL_README" "$ROUTER:/root/README-config.txt" 2>/dev/null
+            scp -O "$LOCAL_README" "$ROUTER:/root/README-config.txt" 2>/dev/null || unresolved "ERROR: copying README-config.txt failed"
             echo "  Synced /root/README-config.txt"
         fi
     fi

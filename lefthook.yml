@@ -1,10 +1,10 @@
 pre-commit:
   commands:
     lint:
-      glob: "{provision.sh,setup-link,line-log,modem-syslog,mise/tasks/*}"
+      glob: "{provision.sh,setup-link,modem-syslog,src/**,spec/**,mise/tasks/*}"
       run: mise run lint
     test:
-      glob: "{setup-link,tests/**}"
+      glob: "{setup-link,src/**,spec/**,tests/**}"
       run: mise run test
     comments:
       run: mise run comments
