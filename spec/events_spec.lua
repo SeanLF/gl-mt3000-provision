@@ -27,7 +27,7 @@ local function samples()
         ["modem-unreachable"] = { t = T, kind = "modem-unreachable", msg = "no response" },
         ["modem-reachable"] = { t = T, kind = "modem-reachable", msg = "" },
         ["modem-api-error"] = { t = T, kind = "modem-api-error", msg = "no data from /api/v1/modem" },
-        ["modem-login-failed"] = { t = T, kind = "modem-login-failed", msg = "stopping until provision.sh resets /etc/line-log/login-failed" },
+        ["modem-login-failed"] = { t = T, kind = "modem-login-failed", msg = "stopping until mise run apply resets /etc/line-log/login-failed" },
         ["modem-remotelog"] = { t = T, kind = "modem-remotelog", msg = "set to 203.0.113.10:514 (was enable=false 0:0)" },
         note = { t = T, kind = "note", msg = "synthetic context" },
         legacy = { t = T, kind = "legacy", text = "synthetic legacy remainder" },

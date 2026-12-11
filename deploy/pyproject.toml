@@ -1,0 +1,18 @@
+[project]
+name = "deploy"
+version = "0.1.0"
+description = "pyinfra deploy for the GL-MT3000 router"
+requires-python = ">=3.11"
+dependencies = [
+    "pyinfra==3.11.3",
+    "pytest",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

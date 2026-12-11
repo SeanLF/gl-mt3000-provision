@@ -51,18 +51,18 @@ MTU: managed by setup-link (1450 for dsl, 1500 otherwise).
 ROUTER-WIDE (keep everywhere)
 ---------------------------------------------------------
 
-1. REPEATER auto=2 (WAN_ONLY mode), disabled=0
+1. REPEATER auto=2 (WAN_ONLY mode)
    uci set repeater.@main[0].auto='2' && uci commit repeater
    When ethernet WAN is online, the repeater daemon idles (no scanning).
    When ethernet disconnects, scanning resumes for hotel WiFi.
    Prevents 100-130ms WiFi latency spikes every 5-10s.
    Values: 0=never auto-switch, 1=always scan (default), 2=WAN-only
-   disabled MUST stay 0: the web UI off-toggle sets disabled=1, which stops
-   the gl-repeater daemon and removes its ubus API -- repeater join then
-   fails silently everywhere. provision.sh enforces 0.
+   disabled is no longer managed by the deploy: the web UI off-toggle sets
+   disabled=1, which stops the gl-repeater daemon and removes its ubus API,
+   but setup-link wifi clears it again when joining Wi-Fi.
    auto=2 already makes "off while wired" automatic; never hard-disable.
    WARNING: 4.9.x's /etc/uci-defaults/gl-repeater explicitly forces auto=2
-   back to 1 on first boot. Re-run provision.sh after any firmware upgrade.
+   back to 1 on first boot. Re-run mise run apply after any firmware upgrade.
    Watch logread for repeater behavior after re-applying.
 
 2. HARDWARE OFFLOAD DISABLED
@@ -89,7 +89,7 @@ ROUTER-WIDE (keep everywhere)
    ECN GOTCHA: fw3 writes /proc/sys/net/ipv4/tcp_ecn from
    firewall.@defaults[0].tcp_ecn (default 0) on every firewall reload, which
    runs after sysctl at boot and again on each ifup. The sysctl line alone
-   does not hold at runtime. provision.sh sets the firewall option to 2 and
+   does not hold at runtime. The deploy sets the firewall option to 2 and
    compares live sysctl values, not just the file.
 
 5. KMWAN HEALTH CHECK
@@ -111,18 +111,19 @@ ROUTER-WIDE (keep everywhere)
    whenever mode != auto, and that rewrite deletes dhcp cachesize, so it is
    back to dnsmasq's default 150 after every boot. The forwarder behind
    dnsmasq on 4.11 is AdGuard dnsproxy started WITHOUT --cache.
-   provision.sh skips the key on v2 rather than fight the firmware; if the
+   The deploy skips the key on v2 rather than fight the firmware; if the
    150-entry cache ever shows up as latency, the S99 setup-link boot hook
    runs after gl_dns (S95) and could reinstate it.
    NextDNS via GL.iNet encrypted DNS, override all clients + override VPN DNS.
-   NextDNS ID set per-profile (not stored in provision script).
+   NextDNS ID comes from private/secrets.toml on the laptop (private/ is
+   never committed) and the deploy writes it.
 
    Backend stack changed in 4.9.x:
      4.8.x: gl-dns package + Stubby (DoT only).
             keys: mode=secure / proto=DoT / dot_provider=1 (NextDNS)
      4.9.x: gl-dns-v2 package + dnscrypt-proxy2 (DoT/DoH/DoQ/DNSCrypt).
             keys: mode=secure / proto=dot / provider=nextdns
-   provision.sh detects the live package and writes the right schema.
+   The deploy detects the live package and writes the right schema.
    On a 4.8 -> 4.9 upgrade WITH config retention, /etc/uci-defaults/99-dns
    migrates old gl-dns config to gl-dns-v2 then deletes /etc/config/gl-dns.
 
@@ -134,7 +135,7 @@ ROUTER-WIDE (keep everywhere)
    wiped on the next reload: set those in the web UI (Applications > Tailscale).
    The in-UI updater writes the new daemon to /usr/sbin/tailscaled and the
    CLI to /usr/bin/tailscale but leaves an older /usr/sbin/tailscale behind,
-   which wins on PATH. provision.sh checks CLI == daemon version and symlinks
+   which wins on PATH. The deploy checks CLI == daemon version and symlinks
    /usr/sbin/tailscale -> /usr/bin/tailscale when they differ.
 
 JOINING WIFI (travel/hotel WiFi)
@@ -150,7 +151,7 @@ When you plug ethernet back in, it idles automatically.
 LINE-LOG (dropout evidence for the ISP)
 ---------------------------------------------------------
 Source in the repo is src/line-log/, bundled by amalg into build/line-log;
-provision.sh and the deploy-line-log mise task copy that bundle to
+mise run apply and the deploy-line-log mise task copy that bundle to
 /usr/bin/line-log. Events are JSON lines(cjson) at
 /etc/line-log/events.jsonl on flash, kept across sysupgrade, one object per
 line with a "t" ISO8601 time and a "kind"; the shape per kind is in
@@ -203,7 +204,8 @@ the line is still down. Each ping's body is the events.jsonl events added since
 the last ping that got through, rendered as human-readable text lines, so
 the first ping after an outage carries what happened; the
 check's page on healthchecks.io shows it. The ping URL is a secret:
-provision.sh writes HC_URL to /etc/line-log/hc.url (0600). The delivered
+The deploy writes hc_url from private/secrets.toml to /etc/line-log/hc.url
+(0600; private/ is never committed). The delivered
 offset is /etc/line-log/hc.offset (a byte offset into events.jsonl; it
 resets to 0 when past the end of the file).
 Read it: ssh root@192.168.8.1 cat /etc/line-log/events.jsonl, or classify
@@ -211,19 +213,23 @@ incidents from the laptop with 'mise run outages [YYYY-MM-DD]', which
 fetches events.log then events.jsonl and prints one line per incident
 (modem-crash, lease-stuck, modem-lan-flap, isp-core, line) plus a daily
 noise count for unmatched loss events.
-Login: provision.sh writes MODEM_USER/MODEM_PASS to /etc/line-log/modem.user
-and modem.pass (0600); never in this repo. An account the modem reports with salt "none" logs in
-with the password as typed.
+Login: the deploy writes modem_user/modem_pass from private/parents.toml to
+/etc/line-log/modem.user and modem.pass (0600), and modem_mac to
+/etc/line-log/modem.mac (0600); private/ is never committed. line-log logs in
+only when the gateway's MAC matches modem.mac. An account the modem reports
+with salt "none" logs in with the password as typed.
 One rejected login (not a timeout) creates /etc/line-log/login-failed and
-polling stops (the modem counts failures toward a lockout) until provision.sh
-runs again with the right login.
+polling stops (the modem counts failures toward a lockout); mise run check
+then fails on it. Fix the login in private/parents.toml and apply, or remove
+the file when the login is right.
 Hashing: PBKDF2 via GL's lua-eco (eco.hash.hmac/sha256) under lua5.4;
 openssl 1.1.1q has no 'kdf'. 'line-log selftest' runs the RFC 7914 vector
-and provision.sh flags a firmware that drops eco.
+and the deploy flags a firmware that drops eco.
 
 FIRMWARE UPGRADE CHECKLIST
 ---------------------------------------------------------
-Easiest: re-run provision.sh from the laptop. It is idempotent and version-aware.
+Easiest: run mise run check, then mise run apply, from the laptop. The
+deploy is idempotent and version-aware.
 Manual checks if provisioning by hand:
   1. uci get repeater.@main[0].auto           (should be 2)
      uci get repeater.@main[0].disabled       (should be 0)
@@ -239,7 +245,7 @@ Manual checks if provisioning by hand:
   7. uci show kmwan | grep disabled  (modem_1_1_2{,_6} should be 1)
   8. tailscale version | head -1; tailscaled --version   (should match)
   9. ls /usr/bin/speedtest /usr/lib/lua/luci/sys/zoneinfo/tzdata.lua  (extras)
- 10. uci get sqm.@queue[0].interface   (eth1; provision.sh reorders if not)
+ 10. uci get sqm.@queue[0].interface   (eth1; the deploy reorders if not)
 
 WORKING ON THIS REPO
 ---------------------------------------------------------

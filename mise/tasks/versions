@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Report latest firmware and Tailscale versions vs the router; never fails"
+set -uo pipefail
+r=${ROUTER:-root@192.168.8.1}
+current_fw="$(ssh -o ConnectTimeout=5 "$r" 'cat /etc/glversion 2>/dev/null; cat /etc/version.type 2>/dev/null' 2>/dev/null | tr -d '\r' | paste -sd' ' - || true)"
+latest_fw="$(curl -s --max-time 5 'https://firmware-api.gl-inet.com/cloud-api/model/info?model=mt3000' 2>/dev/null | grep -o '"version":"[^"]*","stage":"RELEASE"' | head -1 | cut -d'"' -f4 || true)"
+printf 'firmware: %s (latest stable %s)\n' "${current_fw:-unknown}" "${latest_fw:-unknown}"
+current_ts="$(ssh -o ConnectTimeout=5 "$r" 'tailscaled --version 2>/dev/null | head -1' 2>/dev/null | tr -d '\r' || true)"
+latest_ts="$(curl -s --max-time 5 'https://pkgs.tailscale.com/stable/?mode=json' 2>/dev/null | grep -o '"Version": *"[^"]*"' | cut -d'"' -f4 || true)"
+printf 'tailscale daemon: %s (latest stable %s)\n' "${current_ts:-unknown}" "${latest_ts:-unknown}"

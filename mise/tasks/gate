@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 #MISE description="Every check a branch must pass to land (wt merge runs it)"
-#MISE depends=["lint", "test", "comments", "mistakes"]
+#MISE depends=["lint", "test", "comments", "mistakes", "test-deploy"]
 set -euo pipefail

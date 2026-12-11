@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+#MISE description="pytest for the deploy UCI operation and site loader"
+set -euo pipefail
+timeout 120 uv run --project deploy pytest deploy/tests

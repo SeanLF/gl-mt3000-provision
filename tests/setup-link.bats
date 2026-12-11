@@ -11,7 +11,7 @@ setup() {
         "network.wan=interface" "network.wan.mtu=1500" >> "$UCI_STORE"
     export FAKE_IDLE="20.0/25.0" FAKE_LOADED="21.0/26.0" FAKE_DL="105.2" FAKE_UL="106.4"
     export PATH="$BATS_TEST_DIRNAME/shims/cf:$BATS_TEST_DIRNAME/shims/common:$PATH"
-    SL="$BATS_TEST_DIRNAME/../setup-link"
+    SL="$BATS_TEST_DIRNAME/../router/setup-link"
 }
 teardown() { rm -rf "$TMP"; }
 uget() { grep "^$1=" "$UCI_STORE" | tail -1 | cut -d= -f2-; }
