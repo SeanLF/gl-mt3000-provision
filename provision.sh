@@ -129,7 +129,7 @@ done
 
 if ! $CHECK_ONLY && [ -n "$CHANGED_PACKAGES" ]; then
     for pkg in $CHANGED_PACKAGES; do
-        ssh_cmd "uci commit $pkg"
+        ssh_do "uci commit $pkg"
         echo "  Committed: $pkg"
         case "$pkg" in
             firewall)
@@ -215,7 +215,7 @@ else
     fix "$SYSCTL_FILE needs creating/updating"
     if ! $CHECK_ONLY; then
         echo "$SYSCTL_CONTENT" | ssh "$ROUTER" "cat > $SYSCTL_FILE" 2>/dev/null || unresolved "ERROR: writing $SYSCTL_FILE failed"
-        ssh_cmd "sysctl -p $SYSCTL_FILE" >/dev/null
+        ssh_do "sysctl -p $SYSCTL_FILE" >/dev/null
         echo "  Written and applied"
     fi
 fi
@@ -304,7 +304,7 @@ else
 fi
 
 if ! $CHECK_ONLY && $dns_changed; then
-    ssh_cmd "uci commit $DNS_PKG"
+    ssh_do "uci commit $DNS_PKG"
     echo "  Committed: $DNS_PKG"
 fi
 echo ""
@@ -344,7 +344,7 @@ if [ "$remote_init" = "$INIT_CONTENT" ]; then
     else
         fix "Init script exists but not enabled"
         if ! $CHECK_ONLY; then
-            ssh_cmd "$INIT_SCRIPT enable"
+            ssh_do "$INIT_SCRIPT enable"
             echo "  Enabled"
         fi
     fi
@@ -352,7 +352,7 @@ else
     fix "Init script missing or outdated"
     if ! $CHECK_ONLY; then
         echo "$INIT_CONTENT" | ssh "$ROUTER" "cat > $INIT_SCRIPT && chmod +x $INIT_SCRIPT" 2>/dev/null || unresolved "ERROR: writing $INIT_SCRIPT failed"
-        ssh_cmd "$INIT_SCRIPT enable"
+        ssh_do "$INIT_SCRIPT enable"
         echo "  Installed and enabled"
     fi
 fi
@@ -360,11 +360,15 @@ echo ""
 
 echo "=== line-log ==="
 LOCAL_LINELOG="$SCRIPT_DIR/build/line-log"
-(cd "$SCRIPT_DIR" && mise run build >/dev/null 2>&1) || unresolved "ERROR: mise run build failed; line-log not checked"
-local_hash=$(md5 -r "$LOCAL_LINELOG" 2>/dev/null | cut -d' ' -f1 || true)
+local_hash=""
+if build_err=$(cd "$SCRIPT_DIR" && mise run build 2>&1 >/dev/null); then
+    local_hash=$(md5 -r "$LOCAL_LINELOG" 2>/dev/null | cut -d' ' -f1 || true)
+else
+    printf '%s\n' "$build_err" | tail -5 >&2
+fi
 remote_hash=$(ssh_cmd "md5sum /usr/bin/line-log" | cut -d' ' -f1 || true)
 if [ -z "$local_hash" ]; then
-    unresolved "ERROR: $LOCAL_LINELOG missing"
+    unresolved "ERROR: line-log bundle not built (mise run build failed or build/line-log missing); not checked or deployed"
 elif [ "$local_hash" = "$remote_hash" ]; then
     echo "  OK  /usr/bin/line-log is current"
 else
@@ -622,6 +626,10 @@ echo ""
 if $CHECK_ONLY; then
     if [ "$FIXES" -gt 0 ]; then
         echo "=== Dry run: $FIXES item(s) need fixing. Run without --check to apply. ==="
+        exit 1
+    fi
+    if [ "$UNRESOLVED" -gt 0 ]; then
+        echo "=== Dry run: $UNRESOLVED unresolved item(s); see ERROR lines above ==="
         exit 1
     fi
     echo "=== Dry run: everything OK. ==="
