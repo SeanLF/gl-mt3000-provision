@@ -130,6 +130,37 @@ local function is_line_loss(ev)
     return isp_ok and nfar > 0
 end
 
+local function is_shared_loss(ev)
+    local modem_ok, isp_ok, far_ok, nfar = false, false, true, 0
+    for _, h in ipairs(ev.hosts or {}) do
+        if h.role == "modem" then
+            if h.lost and h.lost >= 2 then modem_ok = true end
+        elseif h.role == "isp-gw" then
+            if h.lost and h.lost >= 2 then isp_ok = true end
+        elseif h.role == "far" then
+            nfar = nfar + 1
+            if not h.lost or h.lost < 2 then far_ok = false end
+        end
+    end
+    return modem_ok and isp_ok and far_ok and nfar > 0
+end
+
+local function modem_all_lost(ev)
+    for _, h in ipairs(ev.hosts or {}) do
+        if h.role == "modem" and h.sent and h.sent > 0 and h.lost >= h.sent then return true end
+    end
+    return false
+end
+
+local function loss_above_bar(ev)
+    local n, big = 0, false
+    for _, h in ipairs(ev.hosts or {}) do
+        if h.lost and h.lost > 0 then n = n + 1 end
+        if h.lost and h.lost >= 4 then big = true end
+    end
+    return n >= 3 or big
+end
+
 local function modem_log_is_line(ev)
     local s = (ev.text or ""):lower()
     if s:find("loss%-of%-sync", 1, false) or s:find("loss of sync", 1, false) then return true end
@@ -153,20 +184,38 @@ local finish
 local MODEM_CLOCK_FLOOR = 1577836800
 
 function M.project(input, since)
+    local seen_boot_epochs = {}
+    for _, ev in ipairs(input or {}) do
+        if type(ev) == "table" and ev.kind == "modem-boot" and type(ev.boot_epoch) == "number" then
+            seen_boot_epochs[#seen_boot_epochs + 1] = ev.boot_epoch
+        end
+    end
+    local since_epoch = since and M.parse_epoch(since) or nil
     local wrappers = {}
     for i, ev in ipairs(input or {}) do
-        if type(ev) == "table" and ev.t and not (since and ev.t < since) then
+        if type(ev) == "table" and ev.t then
             local epoch = nil
             local display_t = ev.t
             local t_epoch = M.parse_epoch(ev.t)
             if ev.kind == "modem-log" and ev.modem_time then
                 local mt_epoch = M.parse_epoch(ev.modem_time)
                 if mt_epoch and t_epoch and mt_epoch >= MODEM_CLOCK_FLOOR and mt_epoch <= t_epoch + 300 then
-                    epoch = mt_epoch
-                    display_t = M.format_epoch(epoch, ev.t)
+                    local preceding = nil
+                    for _, be in ipairs(seen_boot_epochs) do
+                        if be <= t_epoch and (not preceding or be > preceding) then preceding = be end
+                    end
+                    if not preceding or mt_epoch >= preceding then
+                        epoch = mt_epoch
+                        display_t = M.format_epoch(epoch, ev.t)
+                    end
                 end
             end
-            if not epoch then epoch = M.parse_epoch(ev.t) end
+            if not epoch then epoch = t_epoch end
+            if epoch and since_epoch and epoch < since_epoch then
+                epoch = nil
+            elseif epoch and since and not since_epoch and ev.t < since then
+                epoch = nil
+            end
             if epoch then wrappers[#wrappers + 1] = { ev = ev, epoch = epoch, idx = i, display_t = display_t } end
         end
     end
@@ -175,19 +224,38 @@ function M.project(input, since)
         return a.idx < b.idx
     end)
     local consumed = {}
+    local recovery = {}
+    for _, w in ipairs(wrappers) do
+        if w.ev.kind == "wan" and w.ev.action == "ifdown" and not consumed[w] then
+            local act = nil
+            for _, x in ipairs(wrappers) do
+                if x.ev.kind == "internet-action" and x.epoch <= w.epoch and w.epoch - x.epoch <= 60 then
+                    if not act or x.epoch >= act.epoch then act = x end
+                end
+            end
+            if act then
+                local up = nil
+                for _, x in ipairs(wrappers) do
+                    if x.ev.kind == "wan" and x.ev.action == "ifup" and not consumed[x]
+                        and x.epoch >= w.epoch and x.epoch - w.epoch <= 60 then
+                        up = x
+                        break
+                    end
+                end
+                if up then
+                    recovery[#recovery + 1] = { action = act, down = w, up = up }
+                    consumed[w] = true
+                    consumed[up] = true
+                end
+            end
+        end
+    end
     local incidents = {}
     local function find_first(pred, lo, hi)
         for _, w in ipairs(wrappers) do
             if w.epoch >= lo and (not hi or w.epoch <= hi) and pred(w) then return w end
         end
         return nil
-    end
-    local function find_last(pred, lo, hi)
-        local found = nil
-        for _, w in ipairs(wrappers) do
-            if w.epoch >= lo and w.epoch <= hi and pred(w) then found = w end
-        end
-        return found
     end
     local boots = {}
     for _, w in ipairs(wrappers) do
@@ -196,33 +264,53 @@ function M.project(input, since)
     for _, w in ipairs(boots) do
         if not consumed[w] then
             local base_e = w.ev.boot_epoch or w.epoch
-            local down_w = find_last(function(x)
-                return x.ev.kind == "wan" and x.ev.action == "ifdown" and not consumed[x]
-            end, base_e - 120, base_e)
+            local downs = {}
+            for _, x in ipairs(wrappers) do
+                if x.ev.kind == "wan" and x.ev.action == "ifdown" and not consumed[x]
+                    and x.epoch >= base_e - 120 and x.epoch <= base_e + 60 then
+                    downs[#downs + 1] = x
+                end
+            end
+            local down_w = downs[1]
             local start_e = base_e
             if down_w then start_e = down_w.epoch end
+            local loss_w = nil
+            for _, x in ipairs(wrappers) do
+                if x.ev.kind == "loss" and not consumed[x]
+                    and x.epoch >= start_e - 120 and x.epoch <= start_e and modem_all_lost(x.ev) then
+                    loss_w = x
+                    break
+                end
+            end
             local start_t = w.ev.t
-            if w.ev.boot_epoch or start_e < w.epoch then start_t = M.format_epoch(start_e, w.ev.t) end
+            if loss_w then
+                start_e = loss_w.epoch
+                start_t = loss_w.display_t or loss_w.ev.t
+            elseif down_w then
+                start_t = M.format_epoch(start_e, w.ev.t)
+            elseif w.ev.boot_epoch or start_e < w.epoch then
+                start_t = M.format_epoch(start_e, w.ev.t)
+            end
+            local end_lo = base_e
+            if down_w and down_w.epoch > end_lo then end_lo = down_w.epoch end
             local end_w = find_first(function(x)
                 return (x.ev.kind == "wan" and x.ev.action == "ifup" or x.ev.kind == "modem-reachable")
                     and not consumed[x]
-            end, base_e, base_e + 300)
-            if down_w then consumed[down_w] = true end
+            end, end_lo, base_e + 300)
+            for _, d in ipairs(downs) do consumed[d] = true end
+            if loss_w then consumed[loss_w] = true end
             if end_w then consumed[end_w] = true end
             local end_t, end_e = start_t, start_e
             if end_w then end_t, end_e = end_w.ev.t, end_w.epoch end
-            add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e,
-                { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") })
+            local parts = { string.format("modem-boot epoch=%s uptime=%ss", w.ev.boot_epoch or "?", w.ev.uptime_s or "?") }
+            if loss_w then parts[#parts + 1] = "modem lost all pings" end
+            add_incident(incidents, "modem-crash", start_t, start_e, end_t, end_e, parts)
             consumed[w] = true
         end
     end
     for _, w in ipairs(wrappers) do
         if w.ev.kind == "loss" and not consumed[w] then
-            local modem_down = false
-            for _, h in ipairs(w.ev.hosts or {}) do
-                if h.role == "modem" and h.sent and h.sent > 0 and h.lost >= h.sent then modem_down = true end
-            end
-            if modem_down then
+            if modem_all_lost(w.ev) then
                 local down = find_first(function(x)
                     return x.ev.kind == "wan" and x.ev.action == "ifdown" and not consumed[x]
                 end, w.epoch, w.epoch + 120)
@@ -235,10 +323,10 @@ function M.project(input, since)
             end
         end
     end
-    return finish(wrappers, consumed, incidents, find_first, boots)
+    return finish(wrappers, consumed, incidents, find_first, boots, recovery)
 end
 
-finish = function(wrappers, consumed, incidents, find_first, boots)
+finish = function(wrappers, consumed, incidents, find_first, boots, recovery)
     for _, w in ipairs(wrappers) do
         if w.ev.kind == "internet-down" and not consumed[w] and w.ev.gateway_answers == false then
             local back, blocked = nil, false
@@ -268,6 +356,9 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
                     if action_ev then
                         action_t = implied
                         action_name = back.ev.action or action_ev.ev.action
+                    elseif back.ev.action and back.ev.action ~= "" then
+                        action_t = implied
+                        action_name = back.ev.action
                     end
                 elseif actions[1] then
                     action_ev = actions[1]
@@ -341,16 +432,17 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
     table.sort(minutes)
     for _, m in ipairs(minutes) do
         local bucket = by_minute[m]
-        local core, line_loss = false, false
+        local core, line_loss, shared_loss = false, false, false
         for _, w in ipairs(bucket.loss) do
             if not consumed[w] then
                 if is_isp_core(w.ev) then core = true end
                 if is_line_loss(w.ev) then line_loss = true end
+                if is_shared_loss(w.ev) then shared_loss = true end
             end
         end
         local cls = nil
         if core then cls = "isp-core"
-        elseif line_loss or #bucket.modemlog > 0 then cls = "line" end
+        elseif line_loss or shared_loss or #bucket.modemlog > 0 then cls = "line" end
         if cls then
             local primary = {}
             for _, w in ipairs(bucket.loss) do primary[#primary + 1] = w end
@@ -373,6 +465,7 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
                     end
                 else
                     if line_loss then parts[#parts + 1] = "isp-gw and every far host lost at least a quarter" end
+                    if shared_loss then parts[#parts + 1] = "modem, isp-gw and every far host each lost at least 2 pings" end
                     for _, mw in ipairs(bucket.modemlog) do
                         parts[#parts + 1] = "modem-log: " .. snippet(mw.ev.text, 80)
                     end
@@ -383,6 +476,32 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
                     for _, w in ipairs(bucket.modemlog) do consumed[w] = true end
                 end
             end
+        end
+    end
+    for _, pair in ipairs(recovery or {}) do
+        local best, best_contains = nil, false
+        for _, inc in ipairs(incidents) do
+            if (inc.cls == "isp-core" or inc.cls == "lease-stuck")
+                and inc.start_e <= pair.action.epoch
+                and pair.action.epoch <= inc.end_e + 120 then
+                local contains = pair.action.epoch >= inc.start_e and pair.action.epoch <= inc.end_e
+                if not best
+                    or (contains and not best_contains)
+                    or (contains == best_contains and inc.start_e > best.start_e)
+                    or (contains == best_contains and inc.start_e == best.start_e and inc.end_e > best.end_e) then
+                    best, best_contains = inc, contains
+                end
+            end
+        end
+        if best then
+            if pair.up.epoch > best.end_e then
+                best.end_e = pair.up.epoch
+                best.end_t = pair.up.display_t or pair.up.ev.t
+            end
+            local note = string.format("recovery action '%s'", pair.action.ev.action or "?")
+            local dup = false
+            for _, p in ipairs(best.parts) do if p == note then dup = true end end
+            if not dup then best.parts[#best.parts + 1] = note end
         end
     end
     table.sort(incidents, function(a, b)
@@ -420,7 +539,7 @@ finish = function(wrappers, consumed, incidents, find_first, boots)
     local noise = {}
     local noise_days = {}
     for _, w in ipairs(wrappers) do
-        if w.ev.kind == "loss" and not consumed[w] then
+        if w.ev.kind == "loss" and not consumed[w] and loss_above_bar(w.ev) then
             local day = w.ev.t:sub(1, 10)
             if not noise[day] then noise[day] = 0; noise_days[#noise_days + 1] = day end
             noise[day] = noise[day] + 1
