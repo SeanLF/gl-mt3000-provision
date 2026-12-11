@@ -1,0 +1,17 @@
+#!/bin/sh
+expr="$*"
+up=true
+gw=
+addr=
+while IFS='=' read -r k v; do
+    case "$k" in
+        up) up="$v" ;;
+        nexthop) gw="$v" ;;
+        address) addr="$v" ;;
+    esac
+done
+case "$expr" in
+    *nexthop*) printf '%s\n' "$gw" ;;
+    *ipv4-address*) printf '%s\n' "$addr" ;;
+    *) printf '%s\n' "$up" ;;
+esac

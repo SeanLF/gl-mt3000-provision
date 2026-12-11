@@ -1,12 +1,14 @@
 #!/usr/bin/lua5.4
 
 local DIR = os.getenv("LINE_LOG_DIR") or "/etc/line-log"
+local TMP = os.getenv("LINE_LOG_TMP") or "/tmp"
+local CARRIER = os.getenv("LINE_LOG_CARRIER") or "/sys/class/net/eth0/carrier"
 local EVENTS = DIR .. "/events.log"
 local PASS_FILE = DIR .. "/modem.pass"
 local USER_FILE = DIR .. "/modem.user"
 local LOGIN_FAILED = DIR .. "/login-failed"
-local DOWN_FLAG = "/tmp/line-log.modem-down"
-local JAR = "/tmp/line-log.cookies"
+local DOWN_FLAG = TMP .. "/line-log.modem-down"
+local JAR = TMP .. "/line-log.cookies"
 local BRIDGE_MODEM = "192.168.100.1"
 local MODEM = BRIDGE_MODEM
 
@@ -190,7 +192,7 @@ local function wan_gateway()
     return sh_out("ifstatus wan | jsonfilter -e '@.route[@.target=\"0.0.0.0\"].nexthop'")
 end
 
-local ISP_GW_CACHE = "/tmp/line-log.isp-gw"
+local ISP_GW_CACHE = TMP .. "/line-log.isp-gw"
 local function isp_gateway()
     local at, ip = (read_file(ISP_GW_CACHE) or ""):match("^(%d+) (%S+)")
     if ip and os.time() - tonumber(at) < 3600 then return ip end
@@ -210,13 +212,13 @@ local function trace_far(hosts, labels)
     for _, h in ipairs(hosts) do
         if not labels[h] then
             far[#far + 1] = h
-            cmds[#cmds + 1] = string.format("traceroute -n -q 1 -w 1 -m 10 -i eth0 %s > /tmp/line-log.trace.%d 2>&1 &", q(h), #far)
+            cmds[#cmds + 1] = string.format("traceroute -n -q 1 -w 1 -m 10 -i eth0 %s > %s/line-log.trace.%d 2>&1 &", q(h), TMP, #far)
         end
     end
     os.execute(table.concat(cmds, " ") .. " wait")
     for i, h in ipairs(far) do
-        local out = read_file("/tmp/line-log.trace." .. i) or ""
-        os.remove("/tmp/line-log.trace." .. i)
+        local out = read_file(TMP .. "/line-log.trace." .. i) or ""
+        os.remove(TMP .. "/line-log.trace." .. i)
         local hops = {}
         for n, rest in out:gmatch("\n%s*(%d+)%s+([^\n]*)") do
             hops[#hops + 1] = n .. " " .. (rest:match("^(%d+%.%d+%.%d+%.%d+)") or "*")
@@ -241,14 +243,14 @@ local function sample_loss()
     end
     local cmds = {}
     for i, h in ipairs(hosts) do
-        cmds[i] = string.format("ping -q -c %d -i 2 -W 1 -I eth0 %s > /tmp/line-log.loss.%d 2>&1 &", LOSS_COUNT, q(h), i)
+        cmds[i] = string.format("ping -q -c %d -i 2 -W 1 -I eth0 %s > %s/line-log.loss.%d 2>&1 &", LOSS_COUNT, q(h), TMP, i)
     end
     os.execute(table.concat(cmds, " ") .. " wait")
     local parts, lost_any = {}, false
     local far_all_down, isp_up, nfar = true, true, 0
     for i, h in ipairs(hosts) do
-        local out = read_file("/tmp/line-log.loss." .. i) or ""
-        os.remove("/tmp/line-log.loss." .. i)
+        local out = read_file(TMP .. "/line-log.loss." .. i) or ""
+        os.remove(TMP .. "/line-log.loss." .. i)
         local sent, got = out:match("(%d+) packets transmitted, (%d+) packets received")
         sent, got = tonumber(sent) or LOSS_COUNT, tonumber(got) or 0
         if got < sent then lost_any = true end
@@ -265,7 +267,7 @@ local function sample_loss()
     if far_all_down and isp_up and nfar > 0 then trace_far(hosts, labels) end
 end
 
-local PROBE_STATE = "/tmp/line-log.probe"
+local PROBE_STATE = TMP .. "/line-log.probe"
 local PROBE_FAILS = 3
 
 local function probe()
@@ -281,7 +283,7 @@ local function probe()
         f:close()
     end
 
-    if read_file("/sys/class/net/eth0/carrier") ~= "1\n"
+    if read_file(CARRIER) ~= "1\n"
         or sh_out("ifstatus wan | jsonfilter -e @.up") ~= "true" then
         os.remove(PROBE_STATE)
         return
@@ -337,7 +339,7 @@ local function heartbeat()
     if offset > #log then offset = 0 end
     local body = log:sub(offset + 1)
     if #body > HC_MAX_BODY then body = "[...]\n" .. body:sub(-HC_MAX_BODY) end
-    local tmp = "/tmp/line-log.hc.body"
+    local tmp = TMP .. "/line-log.hc.body"
     local f = assert(io.open(tmp, "w"))
     f:write(body)
     f:close()

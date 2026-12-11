@@ -1,0 +1,41 @@
+#!/bin/sh
+last=
+prev=
+count=4
+bulk=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -q) bulk=1 ;;
+        -c) prev=c ;;
+        *)
+            if [ "$prev" = c ]; then
+                count="$1"
+                prev=
+            fi
+            ;;
+    esac
+    last="$1"
+    shift
+done
+if [ -n "$bulk" ]; then
+    if [ -e "$FAKE_DIR/loss-$last.garbage" ]; then
+        echo garbage
+        exit 0
+    fi
+    if [ -f "$FAKE_DIR/loss-$last" ]; then
+        recv=$(cat "$FAKE_DIR/loss-$last")
+    elif [ -e "$FAKE_DIR/loss-all" ]; then
+        recv=0
+    else
+        recv="$count"
+    fi
+    echo "$count packets transmitted, $recv packets received, 0% packet loss"
+    exit 0
+fi
+if [ -e "$FAKE_DIR/ping-ok" ]; then
+    exit 0
+fi
+if [ -e "$FAKE_DIR/ping-down-all" ] || [ -e "$FAKE_DIR/ping-down-$last" ]; then
+    exit 1
+fi
+exit 0

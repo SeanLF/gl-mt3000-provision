@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "$1 $2 $3" = "route show default" ]; then
+    printf 'default via %s dev eth0 proto static metric 1\n' "${FAKE_GW:-198.51.100.1}"
+fi
+exit 0

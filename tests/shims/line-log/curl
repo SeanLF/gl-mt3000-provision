@@ -1,0 +1,77 @@
+#!/bin/sh
+url=
+data=
+bodyfile=
+jar=
+prev=
+for a in "$@"; do
+    case "$prev" in
+        --data) data="$a" ;;
+        --data-binary) bodyfile="${a#@}" ;;
+        -c) jar="$a" ;;
+    esac
+    case "$a" in
+        --data | --data-binary | -c) prev="$a" ;;
+        *) prev= ;;
+    esac
+    url="$a"
+done
+if [ -n "$jar" ]; then
+    : >> "$jar"
+fi
+printf '%s %s\n' "$url" "$data" >> "$FAKE_DIR/curl.log"
+if [ -n "$bodyfile" ]; then
+    cp "$bodyfile" "$FAKE_DIR/hc-body"
+    printf '%s\n' "$url" > "$FAKE_DIR/hc-url"
+    if [ -e "$FAKE_DIR/hc-fail" ]; then
+        exit 22
+    fi
+    exit 0
+fi
+mode=ok
+if [ -f "$FAKE_DIR/modem-mode" ]; then
+    mode=$(cat "$FAKE_DIR/modem-mode")
+fi
+case "$url" in
+    *"/api/v1/session/login"*)
+        case "$data" in
+            *seeksalthash*)
+                if [ "$mode" = timeout ]; then
+                    exit 28
+                fi
+                if [ "$mode" = salt-none ]; then
+                    printf '{"salt":"none"}\n'
+                else
+                    printf '{"salt":"test-salt","saltwebui":"test-saltwebui"}\n'
+                fi
+                ;;
+            *)
+                if [ "$mode" = rejected ]; then
+                    printf '{"message":"MSG_LOGIN_X"}\n'
+                else
+                    printf '{"message":"MSG_LOGIN_0"}\n'
+                fi
+                ;;
+        esac
+        ;;
+    *"/api/v1/modem"*)
+        if [ -f "$FAKE_DIR/modem.json" ]; then
+            cat "$FAKE_DIR/modem.json"
+        else
+            printf '{"data":{"UpTime":"3600","LogTbl":[{"time":"2026-01-02 03:04:05 ","id":"1","level":"5","text":"synthetic modem entry one"},{"time":"2026-01-02 03:05:06","id":"2","level":"6","text":"synthetic modem entry two"}]}}\n'
+        fi
+        ;;
+    *"/api/v1/system"*)
+        if [ -f "$FAKE_DIR/system.json" ]; then
+            cat "$FAKE_DIR/system.json"
+        else
+            printf '{"data":{"FirmwareName":"NA"}}\n'
+        fi
+        ;;
+    *"/api/v1/remotelog"*)
+        printf '{"data":{"enable":"true","host":"%s","port":"514"}}\n' "${FAKE_WAN_ADDR:-203.0.113.10}"
+        ;;
+    *)
+        printf '{}\n'
+        ;;
+esac
