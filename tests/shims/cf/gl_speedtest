@@ -1,5 +1,6 @@
 #!/bin/sh
-idle="${FAKE_IDLE%%/*}"; loaded="${FAKE_LOADED%%/*}"
+idle="${FAKE_IDLE%%/*}"
+loaded="${FAKE_LOADED%%/*}"
 phase() {
     [ -n "$2" ] || return 0
     peak=$(echo "$2" | awk '{ printf "%.2f", $1 * 1.05 }')

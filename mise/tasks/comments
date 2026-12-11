@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #MISE description="Fail on any code comment that is not a tool directive"
 set -euo pipefail
-lua=(src/line-log/main.lua src/line-log/ll/*.lua spec/*.lua router/modem-syslog)
-mapfile -t shims < <(find tests/shims -type f)
-mapfile -t deploy_py < <(find deploy -name '*.py' -not -path '*/.venv/*' -not -path '*/__pycache__/*')
-other=(router/setup-link router/init.d/setup-link router/init.d/modem-syslog router/hotplug.d/90-line-log mise.toml lefthook.yml tests/*.bats "${shims[@]}" "${deploy_py[@]}" mise/tasks/*)
+mapfile -t lua < <(mise run -q files lua)
+mapfile -t other < <(
+    mise run -q files sh
+    mise run -q files hash
+)
 directive='^[^:]+:1:#!|^[^:]+:[0-9]+:\s*#(MISE|USAGE) |^[^:]+:[0-9]+:\s*# shellcheck '
 found=$(
     {

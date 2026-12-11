@@ -34,19 +34,8 @@ local function samples()
     }
 end
 
-describe("events samples", function()
+describe("events", function()
     before_each(function() fake.reset() end)
-
-    it("writes one sample event of every kind for schema validation", function()
-        os.execute("mkdir -p build/sample-events")
-        for kind, ev in pairs(samples()) do
-            local line = events.encode(ev)
-            assert.is_false(line:find("\n", 1, true) ~= nil)
-            local f = assert(io.open("build/sample-events/" .. kind .. ".json", "w"))
-            f:write(line .. "\n")
-            f:close()
-        end
-    end)
 
     it("encodes nulls for trace hops, the gated modem and a plain return", function()
         local down = { t = T, kind = "internet-down", since = T, gateway_answers = false, route = "" }

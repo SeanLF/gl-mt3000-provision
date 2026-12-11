@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+#MISE hide=true
+#MISE description="Print tracked files of one kind: lua, sh or hash (any other file with # comments)"
+#USAGE arg "<kind>"
+set -euo pipefail
+git ls-files | while read -r f; do
+    case "$f" in
+        *.md | *.txt | *.json | *.lock | LICENSE) continue ;;
+        *.lua) kind=lua ;;
+        *.py | *.toml | *.yml | *.bats | *.conf | .gitignore) kind="hash" ;;
+        *)
+            case "$(head -1 "$f")" in
+                '#!'*lua* | '#!'*eco*) kind=lua ;;
+                '#!'*sh*) kind="sh" ;;
+                *) kind="hash" ;;
+            esac
+            ;;
+    esac
+    if [ "$kind" = "${usage_kind:?}" ]; then printf '%s\n' "$f"; fi
+done

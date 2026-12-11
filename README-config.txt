@@ -154,10 +154,9 @@ Source in the repo is src/line-log/, bundled by amalg into build/line-log;
 mise run apply and the deploy-line-log mise task copy that bundle to
 /usr/bin/line-log. Events are JSON lines(cjson) at
 /etc/line-log/events.jsonl on flash, kept across sysupgrade, one object per
-line with a "t" ISO8601 time and a "kind"; the shape per kind is in
-docs/events.schema.json. The old /etc/line-log/events.log is no longer
-appended to and stays as a frozen text archive; the outages projection reads
-both files. Sources:
+line with a "t" ISO8601 time and a "kind"; 'line-log show' prints them as
+text. The old /etc/line-log/events.log is no longer appended to and stays
+as a frozen text archive; mise run outages prints both files. Sources:
   wan ifup/ifdown    /etc/hotplug.d/iface/90-line-log
   modem-log/-boot    cron */5: 'line-log modem' logs in to the modem, copies
                      new event log entries (modem UTC time kept verbatim) and
