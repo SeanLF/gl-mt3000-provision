@@ -1,5 +1,3 @@
-import shlex
-
 from glrouter import operations
 from glrouter.facts import UciShow, parse_uci_show
 from glrouter.operations import changed_keys, plan_commands
@@ -57,7 +55,7 @@ def test_parse_skips_blank_and_noise_lines():
 
 def test_fact_command_quotes_package():
     command = UciShow().command("gl-dns-v2")
-    assert command == f"uci -q show {shlex.quote('gl-dns-v2')} 2>/dev/null || true"
+    assert command == "[ -e /etc/config/gl-dns-v2 ] || exit 0; uci -q show gl-dns-v2"
 
 
 def test_changed_keys_reports_old_and_missing():

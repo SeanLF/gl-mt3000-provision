@@ -1,3 +1,5 @@
+import hashlib
+
 from glrouter import operations
 
 
@@ -166,27 +168,34 @@ class FakeLoginHost(FakeHost):
     def get_fact(self, cls, *args, **kwargs):
         if cls.__name__ == "File":
             return {"size": 0} if self.failed else False
-        if cls.__name__ == "FileContents":
-            return self.remote.get(kwargs["path"].rsplit("/", 1)[1])
+        if cls.__name__ == "Md5File":
+            value = self.remote.get(kwargs["path"].rsplit("/", 1)[1])
+            return None if value is None else hashlib.md5(value.encode()).hexdigest()
         return super().get_fact(cls, *args, **kwargs)
 
 
 def test_modem_login_failed_fails_when_creds_unchanged(monkeypatch):
-    fake = FakeLoginHost(
-        True, {"modem.pass": ["pw"], "modem.user": ["user"]}, {"modem_pass": "pw", "modem_user": "user"}
-    )
+    fake = FakeLoginHost(True, {"modem.pass": "pw", "modem.user": "user"}, {"modem_pass": "pw", "modem_user": "user"})
     assert_failing(run_op(monkeypatch, fake, operations.modem_login_not_failed), "rejected")
 
 
 def test_modem_login_failed_clears_when_creds_change(monkeypatch):
-    fake = FakeLoginHost(
-        True, {"modem.pass": ["old"], "modem.user": ["user"]}, {"modem_pass": "new", "modem_user": "user"}
-    )
+    fake = FakeLoginHost(True, {"modem.pass": "old", "modem.user": "user"}, {"modem_pass": "new", "modem_user": "user"})
+    assert run_op(monkeypatch, fake, operations.modem_login_not_failed) == []
+
+
+def test_modem_login_failed_fails_with_blank_password_unchanged(monkeypatch):
+    fake = FakeLoginHost(True, {"modem.pass": "", "modem.user": "user"}, {"modem_pass": "", "modem_user": "user"})
+    assert_failing(run_op(monkeypatch, fake, operations.modem_login_not_failed), "rejected")
+
+
+def test_modem_login_failed_clears_when_only_a_trailing_newline_differs(monkeypatch):
+    fake = FakeLoginHost(True, {"modem.pass": "pw\n", "modem.user": "user"}, {"modem_pass": "pw", "modem_user": "user"})
     assert run_op(monkeypatch, fake, operations.modem_login_not_failed) == []
 
 
 def test_modem_login_not_failed_yields_nothing(monkeypatch):
-    fake = FakeLoginHost(False, {"modem.pass": ["pw"]}, {"modem_pass": "pw"})
+    fake = FakeLoginHost(False, {"modem.pass": "pw"}, {"modem_pass": "pw"})
     assert run_op(monkeypatch, fake, operations.modem_login_not_failed) == []
 
 

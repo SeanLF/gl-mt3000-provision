@@ -3,7 +3,7 @@ import shlex
 
 from pyinfra import host
 from pyinfra.api import operation
-from pyinfra.facts.files import File, FileContents, Md5File
+from pyinfra.facts.files import File, Md5File
 from pyinfra.facts.server import Command, Which
 
 from . import ROOT
@@ -99,7 +99,7 @@ def unresolved(reason):
 def modem_login_not_failed():
     creds_will_change = any(
         host.data.get(key) is not None
-        and host.get_fact(FileContents, path=f"/etc/line-log/{name}") != host.data.get(key).splitlines()
+        and host.get_fact(Md5File, path=f"/etc/line-log/{name}") != hashlib.md5(host.data.get(key).encode()).hexdigest()
         for key, name in (("modem_pass", "modem.pass"), ("modem_user", "modem.user"))
     )
     if creds_will_change:
