@@ -202,28 +202,28 @@ under_load() {
 }
 
 compute_bloat() {
-    BLOAT_MS=""
-    [ -n "${IDLE_MS:-}" ] || return 0
+    [ -n "${1:-}" ] || return 0
     worst=""
-    for v in "${LOADED_DL_MS:-}" "${LOADED_UL_MS:-}"; do
+    for v in "${2:-}" "${3:-}"; do
         [ -n "$v" ] || continue
         [ -z "$worst" ] && worst="$v"
         worst=$(echo "$worst $v" | awk '{ print ($2 > $1) ? $2 : $1 }')
     done
     [ -n "$worst" ] || return 0
-    BLOAT_MS=$(echo "$worst $IDLE_MS" | awk '{ d = $1 - $2; if (d < 0) d = 0; printf "%d", d + 0.5 }')
+    echo "$worst $1" | awk '{ d = $1 - $2; if (d < 0) d = 0; printf "%d\n", d + 0.5 }'
 }
 
 decision_reason() {
     dl="$1"
+    bloat="${2:-}"
     if [ "$dl" -gt "$CAKE_MAX_KBPS" ]; then
         echo "off|Link > $((CAKE_MAX_KBPS / 1000)) Mbps: beyond CAKE on this CPU (estimate), run unshaped"
-    elif [ "$dl" -gt 100000 ] && [ -z "${BLOAT_MS:-}" ]; then
+    elif [ "$dl" -gt 100000 ] && [ -z "$bloat" ]; then
         echo "apply|Link > 100 Mbps, latency under load unmeasured: SQM at 92% to be safe"
-    elif [ "$dl" -gt 100000 ] && [ "$BLOAT_MS" -le "$BLOAT_OK_MS" ]; then
-        echo "off|Link > 100 Mbps and clean under load (+${BLOAT_MS} ms <= ${BLOAT_OK_MS}): no SQM needed"
+    elif [ "$dl" -gt 100000 ] && [ "$bloat" -le "$BLOAT_OK_MS" ]; then
+        echo "off|Link > 100 Mbps and clean under load (+${bloat} ms <= ${BLOAT_OK_MS}): no SQM needed"
     elif [ "$dl" -gt 100000 ]; then
-        echo "apply|Link > 100 Mbps but bloats under load (+${BLOAT_MS} ms > ${BLOAT_OK_MS}): SQM at 92%"
+        echo "apply|Link > 100 Mbps but bloats under load (+${bloat} ms > ${BLOAT_OK_MS}): SQM at 92%"
     elif [ "$dl" -gt 50000 ]; then
         echo "apply|Link 50-100 Mbps: SQM at 92%"
     else
@@ -232,14 +232,14 @@ decision_reason() {
 }
 
 decide_mode() {
-    decision_reason "$1" | cut -d'|' -f1
+    decision_reason "$1" "${2:-}" | cut -d'|' -f1
 }
 
 explain_decision() {
-    if [ -n "${BLOAT_MS:-}" ]; then
-        echo "  Bufferbloat: idle ${IDLE_MS} ms, loaded ${LOADED_DL_MS:-?} down / ${LOADED_UL_MS:-?} up (+${BLOAT_MS} ms)"
+    if [ -n "${2:-}" ]; then
+        echo "  Bufferbloat: idle ${IDLE_MS} ms, loaded ${LOADED_DL_MS:-?} down / ${LOADED_UL_MS:-?} up (+${2} ms)"
     fi
-    echo "  $(decision_reason "$1" | cut -d'|' -f2-)"
+    echo "  $(decision_reason "$1" "${2:-}" | cut -d'|' -f2-)"
 }
 
 rates_plausible() {
@@ -276,7 +276,7 @@ run_speedtest() {
         DL_MBPS=""
         return 1
     fi
-    compute_bloat
+    BLOAT_MS=$(compute_bloat "${IDLE_MS:-}" "${LOADED_DL_MS:-}" "${LOADED_UL_MS:-}")
     echo "  Ping:     idle ${IDLE_MS:-?} ms, loaded ${LOADED_DL_MS:-?} ms down / ${LOADED_UL_MS:-?} ms up"
     echo "  Download: ${DL_MBPS} Mbps"
     echo "  Upload:   ${UL_MBPS} Mbps"
@@ -395,8 +395,8 @@ do_test() {
     dl_kbps=$(echo "$DL_MBPS" | awk '{printf "%d", $1 * 1000}')
 
     echo "=== Recommendation ==="
-    explain_decision "$dl_kbps"
-    if [ "$(decide_mode "$dl_kbps")" = "off" ]; then
+    explain_decision "$dl_kbps" "${BLOAT_MS:-}"
+    if [ "$(decide_mode "$dl_kbps" "${BLOAT_MS:-}")" = "off" ]; then
         echo "  Run: setup-link off"
     else
         echo "  Run: setup-link apply $DL_MBPS $UL_MBPS $(last_linktype)"
@@ -719,8 +719,8 @@ do_arrive() {
     esac
     echo "  Uplink: $uplink (via $wan_dev)"
 
-    explain_decision "$dl_kbps"
-    if [ "$(decide_mode "$dl_kbps")" = "off" ]; then
+    explain_decision "$dl_kbps" "${BLOAT_MS:-}"
+    if [ "$(decide_mode "$dl_kbps" "${BLOAT_MS:-}")" = "off" ]; then
         do_off
     else
         linktype="ethernet"
