@@ -1,3 +1,4 @@
+import re
 from io import StringIO
 
 from pyinfra import host
@@ -12,8 +13,8 @@ def cron_line(name):
     return files.line(
         name=f"crontab {name}",
         path="/etc/crontabs/root",
-        line=host.data.cron_lines[name],
-        escape_regex_characters=True,
+        line=f"^{re.escape(host.data.cron_lines[name])}$",
+        replace=host.data.cron_lines[name],
         ensure_newline=True,
     )
 
@@ -23,10 +24,7 @@ files.put(
     name="/etc/init.d/setup-link", src=str(ROOT / "router/init.d/setup-link"), dest="/etc/init.d/setup-link", mode="755"
 )
 files.link(name="/etc/rc.d/S99setup-link", path="/etc/rc.d/S99setup-link", target="../init.d/setup-link")
-line_log_op = files.put(
-    name="/usr/bin/line-log", src=str(ROOT / "build/line-log"), dest="/usr/bin/line-log", mode="755"
-)
-server.shell(name="line-log selftest", commands="/usr/bin/line-log selftest", _if=line_log_op.did_change)
+files.put(name="/usr/bin/line-log", src=str(ROOT / "build/line-log"), dest="/usr/bin/line-log", mode="755")
 files.put(
     name="/etc/hotplug.d/iface/90-line-log",
     src=str(ROOT / "router/hotplug.d/90-line-log"),

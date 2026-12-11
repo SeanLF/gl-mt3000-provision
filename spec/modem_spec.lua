@@ -102,7 +102,7 @@ describe("modem.step", function()
             obs = { login = { message = "MSG_LOGIN_X" }, login_failed_path = failed_path },
             expected_state = { phase = "done", down = false, login_failed = true },
             expected_actions = {
-                log("modem-login-failed", "stopping until provision.sh resets /fake-line-log/login-failed"),
+                log("modem-login-failed", "stopping until mise run apply resets /fake-line-log/login-failed"),
                 { type = "create_login_failed" },
             },
         },
@@ -112,7 +112,7 @@ describe("modem.step", function()
             obs = { login = {}, login_failed_path = failed_path },
             expected_state = { phase = "done", down = false, login_failed = true },
             expected_actions = {
-                log("modem-login-failed", "stopping until provision.sh resets /fake-line-log/login-failed"),
+                log("modem-login-failed", "stopping until mise run apply resets /fake-line-log/login-failed"),
                 { type = "create_login_failed" },
             },
         },

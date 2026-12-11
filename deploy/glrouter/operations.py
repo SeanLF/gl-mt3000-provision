@@ -3,7 +3,7 @@ import shlex
 
 from pyinfra import host
 from pyinfra.api import operation
-from pyinfra.facts.files import Md5File
+from pyinfra.facts.files import File, FileContents, Md5File
 from pyinfra.facts.server import Command, Which
 
 from . import ROOT
@@ -96,6 +96,27 @@ def unresolved(reason):
 
 
 @operation()
+def modem_login_not_failed():
+    creds_will_change = any(
+        host.data.get(key) is not None
+        and host.get_fact(FileContents, path=f"/etc/line-log/{name}") != host.data.get(key).splitlines()
+        for key, name in (("modem_pass", "modem.pass"), ("modem_user", "modem.user"))
+    )
+    if creds_will_change:
+        host.noop("modem credentials change in this run; login-failed is cleared")
+        return
+    if not host.get_fact(File, path="/etc/line-log/login-failed"):
+        host.noop("modem login not marked failed")
+        return
+    reason = (
+        "the modem rejected line-log's login and polling is stopped: fix private/parents.toml and apply, "
+        "or remove /etc/line-log/login-failed if the login is right"
+    )
+    host.log(reason)
+    yield failing_command(reason)
+
+
+@operation()
 def speedtest_binary():
     command = "test -x /usr/bin/gl_speedtest || test -x /usr/bin/speedtest; echo $?"
     output = (host.get_fact(Command, command) or "1\n").splitlines()
@@ -112,7 +133,8 @@ def line_log_selftest(local_md5=None):
     if local_md5 is None:
         local_md5 = hashlib.md5((ROOT / "build" / "line-log").read_bytes()).hexdigest()
     if host.get_fact(Md5File, path="/usr/bin/line-log") != local_md5:
-        host.noop("line-log bundle differs; selftest runs after upload")
+        host.log("new line-log bundle: selftest after upload")
+        yield "/usr/bin/line-log selftest"
         return
     output = (host.get_fact(Command, "/usr/bin/line-log selftest >/dev/null; echo $?") or "1\n").splitlines()
     if output[-1].strip() == "0":

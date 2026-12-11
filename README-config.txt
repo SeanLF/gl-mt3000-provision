@@ -219,8 +219,9 @@ Login: the deploy writes modem_user/modem_pass from private/parents.toml to
 only when the gateway's MAC matches modem.mac. An account the modem reports
 with salt "none" logs in with the password as typed.
 One rejected login (not a timeout) creates /etc/line-log/login-failed and
-polling stops (the modem counts failures toward a lockout) until mise run
-apply runs again with the right login.
+polling stops (the modem counts failures toward a lockout); mise run check
+then fails on it. Fix the login in private/parents.toml and apply, or remove
+the file when the login is right.
 Hashing: PBKDF2 via GL's lua-eco (eco.hash.hmac/sha256) under lua5.4;
 openssl 1.1.1q has no 'kdf'. 'line-log selftest' runs the RFC 7914 vector
 and the deploy flags a firmware that drops eco.

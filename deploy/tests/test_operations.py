@@ -146,14 +146,48 @@ def test_line_log_selftest_fails_when_bundle_unchanged(monkeypatch):
     assert_failing(result, "lua-eco")
 
 
-def test_line_log_selftest_skipped_when_bundle_differs(monkeypatch):
+def test_line_log_selftest_runs_after_upload_when_bundle_differs(monkeypatch):
     fake = FakeHost({"selftest": "1\n"}, md5="different")
-    assert run_op(monkeypatch, fake, operations.line_log_selftest, "abc123") == []
+    assert run_op(monkeypatch, fake, operations.line_log_selftest, "abc123") == ["/usr/bin/line-log selftest"]
 
 
-def test_line_log_selftest_skipped_when_bundle_absent(monkeypatch):
+def test_line_log_selftest_runs_after_upload_when_bundle_absent(monkeypatch):
     fake = FakeHost({"selftest": "1\n"}, md5=None)
-    assert run_op(monkeypatch, fake, operations.line_log_selftest, "abc123") == []
+    assert run_op(monkeypatch, fake, operations.line_log_selftest, "abc123") == ["/usr/bin/line-log selftest"]
+
+
+class FakeLoginHost(FakeHost):
+    def __init__(self, failed, remote, data):
+        super().__init__()
+        self.failed = failed
+        self.remote = remote
+        self.data = data
+
+    def get_fact(self, cls, *args, **kwargs):
+        if cls.__name__ == "File":
+            return {"size": 0} if self.failed else False
+        if cls.__name__ == "FileContents":
+            return self.remote.get(kwargs["path"].rsplit("/", 1)[1])
+        return super().get_fact(cls, *args, **kwargs)
+
+
+def test_modem_login_failed_fails_when_creds_unchanged(monkeypatch):
+    fake = FakeLoginHost(
+        True, {"modem.pass": ["pw"], "modem.user": ["user"]}, {"modem_pass": "pw", "modem_user": "user"}
+    )
+    assert_failing(run_op(monkeypatch, fake, operations.modem_login_not_failed), "rejected")
+
+
+def test_modem_login_failed_clears_when_creds_change(monkeypatch):
+    fake = FakeLoginHost(
+        True, {"modem.pass": ["old"], "modem.user": ["user"]}, {"modem_pass": "new", "modem_user": "user"}
+    )
+    assert run_op(monkeypatch, fake, operations.modem_login_not_failed) == []
+
+
+def test_modem_login_not_failed_yields_nothing(monkeypatch):
+    fake = FakeLoginHost(False, {"modem.pass": ["pw"]}, {"modem_pass": "pw"})
+    assert run_op(monkeypatch, fake, operations.modem_login_not_failed) == []
 
 
 def test_unresolved_yields_failing_command(monkeypatch):

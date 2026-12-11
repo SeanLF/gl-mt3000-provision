@@ -104,7 +104,7 @@ function M.step(state, obs)
         if obs.login.message ~= "MSG_LOGIN_0" then
             return { phase = "done", down = false, login_failed = true }, {
                 { type = "log", kind = "modem-login-failed",
-                    msg = "stopping until provision.sh resets " .. obs.login_failed_path },
+                    msg = "stopping until mise run apply resets " .. obs.login_failed_path },
                 { type = "create_login_failed" },
             }
         end

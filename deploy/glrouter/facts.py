@@ -23,7 +23,7 @@ class UciShow(FactBase):
         return "uci"
 
     def command(self, package):
-        return f"uci -q show {shlex.quote(package)}"
+        return f"uci -q show {shlex.quote(package)} 2>/dev/null || true"
 
     def process(self, output):
         return parse_uci_show(output)
